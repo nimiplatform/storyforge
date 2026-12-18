@@ -158,76 +158,76 @@ export const PROVIDER_MODELS: Record<string, { value: string; label: string; des
   ],
 }
 
-/** 提供商预设 */
+/** 提供商预设（Nimi 适配版不硬编码默认第三方模型 ID，由 Nimi Center ai_slots 或用户手动指定） */
 export const PROVIDER_PRESETS: Record<string, Partial<AIConfig>> = {
   codex: { baseUrl: '/storyforge/local-codex/v1', model: '', apiKey: '', maxTokens: 8_192 },
   deepseek: {
     baseUrl: 'https://api.deepseek.com/v1',
-    model: 'deepseek-v4-flash',
+    model: '',
   },
   qwen: {
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    model: 'qwen-max',
+    model: '',
   },
   doubao: {
     baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-    model: 'doubao-seed-2-0-lite-260428',
+    model: '',
   },
   minimax: {
     baseUrl: 'https://api.minimax.chat/v1',
-    model: 'MiniMax-Text-01',
+    model: '',
   },
   glm: {
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-    model: 'glm-4-flash',
+    model: '',
   },
   wenxin: {
     baseUrl: 'https://qianfan.baidubce.com/v2',
-    model: 'ernie-4.0-8k',
+    model: '',
   },
   gemini: {
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    model: 'gemini-3.5-flash',
+    model: '',
   },
   poe: {
     baseUrl: 'https://api.poe.com/v1',
-    model: 'GPT-4o',
+    model: '',
   },
   openai: {
     baseUrl: 'https://api.openai.com/v1',
-    model: 'gpt-4o',
+    model: '',
   },
   kimi: {
     baseUrl: 'https://api.moonshot.cn/v1',
-    model: 'kimi-k3',
+    model: '',
   },
   claude: {
     baseUrl: 'https://api.anthropic.com/v1',
-    model: 'claude-sonnet-4-6',
+    model: '',
   },
   nvidia: {
     baseUrl: 'https://integrate.api.nvidia.com/v1',
-    model: 'mistralai/mistral-nemotron',
+    model: '',
   },
   modelscope: {
     baseUrl: 'https://api-inference.modelscope.cn/v1',
-    model: 'Qwen/Qwen3-235B-A22B',
+    model: '',
   },
   agnes: {
     baseUrl: 'https://apihub.agnes-ai.com/v1',
-    model: 'agnes-2.5-flash',
+    model: '',
   },
   longcat: {
     baseUrl: 'https://api.longcat.chat/openai/v1',
-    model: 'LongCat-2.0',
+    model: '',
   },
   opencode: {
     baseUrl: 'https://opencode.ai/zen/go/v1',
-    model: 'kimi-k2.7-code',
+    model: '',
   },
   ollama: {
     baseUrl: 'http://localhost:11434/v1',
-    model: 'qwen2.5:7b',
+    model: '',
     apiKey: 'ollama',
   },
 }

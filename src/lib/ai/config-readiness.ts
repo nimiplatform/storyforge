@@ -1,5 +1,6 @@
 import { ProjectCopyText, ProjectCopyDiagnosticError } from '../../i18n/project-copy-value'
 import type { AIConfig, AIProvider } from '../types'
+import { isNimiMode } from '../nimi/mode'
 
 const EMPTY_KEY_COMPATIBLE_PROVIDERS = new Set<AIProvider>(['ollama', 'custom', 'codex'])
 
@@ -8,6 +9,7 @@ export function aiProviderAllowsEmptyKey(provider: AIProvider): boolean {
 }
 
 export function isAIConfigReady(config: Pick<AIConfig, 'apiKey' | 'provider'>): boolean {
+  if (isNimiMode()) return true
   return Boolean(config.apiKey || aiProviderAllowsEmptyKey(config.provider))
 }
 

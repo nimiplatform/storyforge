@@ -18,7 +18,7 @@ import { cosineSimilarity } from '../types/retrieval-chunk'
 import type { Chapter, EmbeddingConfig, OutlineNode } from '../types'
 import { normalizeChapterText, hashChapterText, getChapterDerivedMemoryStatus, sha256Text } from '../ai/chapter-memory/text-normalization'
 import { resolveCanonicalChapterSequence } from '../ai/chapter-memory/canonical-chapter-sequence'
-import { embedTexts, embeddingModelTag, isEmbeddingReady } from '../ai/adapters/embedding-adapter'
+import { embedTextsWithMeta, embeddingModelTag, isEmbeddingReady } from '../ai/adapters/embedding-adapter'
 import type { WorkspaceScope } from '../types/world-ownership'
 import {
   assertRecordInScope,
@@ -586,13 +586,20 @@ export async function retrieveChunks(args: {
 const EMBED_BATCH = 16
 
 /**
- * 把查询文本嵌成向量供 retrieveChunks 混合打分用；不可用/失败返回 null（调用方退回纯关键词）。
+ * 把查询文本嵌成向量及其精确模型/spaceId 分区标签供 retrieveChunks 混合打分用；
+ * 不可用/失败返回 null（调用方退回纯关键词）。
  */
-export async function embedQuery(text: string, cfg: EmbeddingConfig | null | undefined, projectId?: number | null): Promise<number[] | null> {
+export async function embedQueryWithModel(
+  text: string,
+  cfg: EmbeddingConfig | null | undefined,
+  projectId?: number | null,
+): Promise<{ readonly vector: number[]; readonly modelTag: string; readonly spaceId: string | null } | null> {
   if (!isEmbeddingReady(cfg) || !text.trim()) return null
   try {
-    const [vec] = await embedTexts([text], cfg, projectId)
-    return vec || null
+    const result = await embedTextsWithMeta([text], cfg, projectId, undefined, { purpose: 'retrieval-query' })
+    const vec = result.vectors[0]
+    if (!vec) return null
+    return { vector: vec, modelTag: result.modelTag, spaceId: result.spaceId }
   } catch (err) {
     console.warn('[NS-5] 查询嵌入失败，退回关键词通道:', err)
     return null
@@ -600,8 +607,16 @@ export async function embedQuery(text: string, cfg: EmbeddingConfig | null | und
 }
 
 /**
- * 为项目内"缺向量或向量过期(换了模型)"的检索块批量回填 embedding。
- * 幂等可续跑：每批落盘，再次运行只补未完成的；与当前模型不符的向量视为过期、重算。
+ * 把查询文本嵌成向量供 retrieveChunks 混合打分用；不可用/失败返回 null（调用方退回纯关键词）。
+ */
+export async function embedQuery(text: string, cfg: EmbeddingConfig | null | undefined, projectId?: number | null): Promise<number[] | null> {
+  const result = await embedQueryWithModel(text, cfg, projectId)
+  return result?.vector ?? null
+}
+
+/**
+ * 为项目内"缺向量或向量过期(换了模型/spaceId)"的检索块批量回填 embedding。
+ * 幂等可续跑：每批落盘，再次运行只补未完成的；与当前模型/spaceId 不符的向量视为过期、重算。
  * 任一批失败不丢已完成的，整体抛错由调用方提示。
  */
 export async function ensureChunkEmbeddings(args: {
@@ -613,14 +628,14 @@ export async function ensureChunkEmbeddings(args: {
   signal?: AbortSignal
   scope?: WorkspaceScope
   assertMayDispatch?: () => Promise<void>
-}): Promise<{ embedded: number; total: number; skipped: number }> {
+}): Promise<{ embedded: number; total: number; skipped: number; modelTag?: string }> {
   const { projectId, onProgress, signal } = args
   const cfg = { ...args.cfg }
   if (!isEmbeddingReady(cfg)) return { embedded: 0, total: 0, skipped: 0 }
   const scope = args.scope ?? await resolveScopeLike(projectId)
-  const tag = embeddingModelTag(cfg)
+  let currentTag = embeddingModelTag(cfg)
   const all = (await readOwnedRows<RetrievalChunk>(scope, 'retrievalChunks', { owner: 'work' })).filter(row => (args.chunkIds === undefined || row.id != null && args.chunkIds.includes(row.id)) && (args.chapterIds === undefined || args.chapterIds.includes(row.sourceChapterId)))
-  const pending = all.filter(c => c.id != null && (!c.embedding || !c.embedding.length || c.embeddingModel !== tag))
+  const pending = all.filter(c => c.id != null && (!c.embedding || !c.embedding.length || c.embeddingModel !== currentTag))
   const total = pending.length
   let embedded = 0
   for (let i = 0; i < pending.length; i += EMBED_BATCH) {
@@ -628,14 +643,15 @@ export async function ensureChunkEmbeddings(args: {
     const batch = pending.slice(i, i + EMBED_BATCH)
     await args.assertMayDispatch?.()
     if (signal?.aborted) break
-    const vectors = await embedTexts(batch.map(c => c.text), cfg, projectId, signal)
+    const batchResult = await embedTextsWithMeta(batch.map(c => c.text), cfg, projectId, signal, { purpose: 'retrieval-document' })
+    currentTag = batchResult.modelTag
     if (signal?.aborted) break
     const written = await db.transaction('rw', db.retrievalChunks, async () => {
       let count = 0
       for (let j = 0; j < batch.length; j++) {
         const current = await db.retrievalChunks.get(batch[j].id!)
         if (!current || current.sourceTextHash !== batch[j].sourceTextHash || current.text !== batch[j].text || current.workId !== batch[j].workId) continue
-        await db.retrievalChunks.update(batch[j].id!, { embedding: vectors[j], embeddingModel: tag })
+        await db.retrievalChunks.update(batch[j].id!, { embedding: batchResult.vectors[j], embeddingModel: batchResult.modelTag })
         count++
       }
       return count
@@ -643,5 +659,5 @@ export async function ensureChunkEmbeddings(args: {
     embedded += written
     onProgress?.(embedded, total)
   }
-  return { embedded, total, skipped: all.length - embedded }
+  return { embedded, total, skipped: all.length - embedded, modelTag: currentTag }
 }

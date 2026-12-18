@@ -7,6 +7,7 @@ import { sha256Text } from '../../lib/ai/chapter-memory/text-normalization'
 import { useTranslation } from '../../i18n'
 import { displaySelectionEdit, type SelectionEditKey } from '../../i18n/selection-edit'
 import { SelectionEditError } from '../../i18n/selection-edit-error'
+import { isNimiConnectionRequiredError } from '../../lib/nimi/ai-slots'
 import SelectionEditFailure from './SelectionEditFailure'
 import {
   abandonSelectionEditRunV1,
@@ -170,6 +171,11 @@ export default function FloatingToolbar({
       setCandidate(generated.candidate); setRunId(generated.snapshot.run.id); setSelection(frozen)
     } catch (cause) {
       if (!live()) return
+      if (isNimiConnectionRequiredError(cause)) {
+        // Guest-preview Nimi gate prompted Nimi Center cleanly: do not show red error or corrupt selection state.
+        setFailure(undefined)
+        return
+      }
       setFailure(cause)
       try {
         const recoverable = await readRecoverableSelectionEditRunV1({ scope, chapterId, worldGroupId })

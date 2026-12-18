@@ -1,6 +1,7 @@
 import type { WorkCoverDraftV1, WorkCoverAssetV1, WorkCoverAdoptionV1, WorkCoverResponseBufferV1 } from '../work-cover/types'
 import { IS_SHOWCASE, SHOWCASE_DATABASE } from '../showcase/policy'
 import { IS_ADVENTURE_WEB_PLAYER, adventureWebPlayerIdentity, adventureWebPlayerStorageName } from '../adventure/web-player-policy'
+import { IS_NIMI_BUILD } from '../nimi/mode'
 import type { ExtensionPackage, ExtensionProfile, ExtensionRecord, ExtensionContract, ExtensionOperation } from '../extensions/types'
 import type { TtrpgAuthoringDraftV1 } from "../ttrpg/authoring-contract";
 import type { TtrpgNarrativeMemoryV1 } from '../ttrpg/narrative-memory'
@@ -131,6 +132,7 @@ import type { RetrievalChunk } from '../types/retrieval-chunk'
 import type { TemporalFact } from '../types/temporal-fact'
 
 export const STORYFORGE_DATABASE_NAME = 'storyforge-core'
+export const STORYFORGE_GUEST_DATABASE_NAME = 'storyforge-guest'
 export const STORYFORGE_SCHEMA_VERSION = 22
 
 /** The hard-cutover baseline released before independent creation releases. */
@@ -546,6 +548,196 @@ export class StoryForgeDB extends Dexie {
   }
 }
 
-export const db = new StoryForgeDB(IS_ADVENTURE_WEB_PLAYER
+const initialDatabaseName = IS_ADVENTURE_WEB_PLAYER
   ? adventureWebPlayerStorageName(adventureWebPlayerIdentity())
-  : IS_SHOWCASE ? SHOWCASE_DATABASE : STORYFORGE_DATABASE_NAME)
+  : IS_SHOWCASE
+    ? SHOWCASE_DATABASE
+    : IS_NIMI_BUILD
+      ? STORYFORGE_GUEST_DATABASE_NAME
+      : STORYFORGE_DATABASE_NAME
+
+export type StoryForgeDbMutationListener = (tableName: string, operation: 'create' | 'update' | 'delete', databaseName: string) => void
+
+let activeDb: StoryForgeDB = new StoryForgeDB(initialDatabaseName)
+let mutationSuppressionDepth = 0
+const mutationListeners = new Set<StoryForgeDbMutationListener>()
+const tableProxyCache = new Map<string, Table>()
+const hookedDatabases = new WeakSet<StoryForgeDB>()
+let dbProxyRef: StoryForgeDB | null = null
+
+function attachDatabaseHooks(instance: StoryForgeDB): void {
+  if (hookedDatabases.has(instance)) return
+  hookedDatabases.add(instance)
+  const rawCreateTransaction = (instance as unknown as {
+    _createTransaction?: (...args: unknown[]) => { db: unknown }
+  })._createTransaction
+  if (typeof rawCreateTransaction === 'function') {
+    ;(instance as unknown as {
+      _createTransaction: (...args: unknown[]) => { db: unknown }
+    })._createTransaction = function (...args: unknown[]) {
+      const tx = rawCreateTransaction.apply(instance, args)
+      if (dbProxyRef) {
+        tx.db = dbProxyRef
+      }
+      return tx
+    }
+  }
+  const rawTransaction = (instance as unknown as {
+    _transaction?: (...args: unknown[]) => unknown
+  })._transaction
+  if (typeof rawTransaction === 'function') {
+    ;(instance as unknown as {
+      _transaction: (...args: unknown[]) => unknown
+    })._transaction = function (...args: unknown[]) {
+      return rawTransaction.apply(dbProxyRef ?? instance, args)
+    }
+  }
+  for (const tableName of Object.keys(STORYFORGE_STORES)) {
+    const table = instance.table(tableName)
+    const emit = (operation: 'create' | 'update' | 'delete') => {
+      if (mutationSuppressionDepth > 0 || mutationListeners.size === 0) return
+      for (const listener of mutationListeners) {
+        try {
+          listener(tableName, operation, instance.name)
+        } catch {
+          // Never abort an IndexedDB transaction from an observer callback.
+        }
+      }
+    }
+    table.hook('creating', () => { emit('create') })
+    table.hook('updating', () => { emit('update') })
+    table.hook('deleting', () => { emit('delete') })
+  }
+}
+
+attachDatabaseHooks(activeDb)
+
+export function subscribeStoryForgeDbMutations(listener: StoryForgeDbMutationListener): () => void {
+  mutationListeners.add(listener)
+  return () => {
+    mutationListeners.delete(listener)
+  }
+}
+
+export async function withSuppressedStoryForgeDbMutations<T>(fn: () => Promise<T>): Promise<T> {
+  mutationSuppressionDepth += 1
+  try {
+    return await fn()
+  } finally {
+    mutationSuppressionDepth = Math.max(0, mutationSuppressionDepth - 1)
+  }
+}
+
+export function getActiveStoryForgeDb(): StoryForgeDB {
+  return activeDb
+}
+
+export function getActiveStoryForgeDbName(): string {
+  return activeDb.name
+}
+
+export async function switchStoryForgeDatabase(
+  databaseName: string,
+  options?: { open?: boolean },
+): Promise<StoryForgeDB> {
+  if (activeDb.name === databaseName) {
+    if (options?.open !== false && !activeDb.isOpen()) {
+      await activeDb.open()
+    }
+    return activeDb
+  }
+  const previous = activeDb
+  previous.close()
+  const next = new StoryForgeDB(databaseName)
+  attachDatabaseHooks(next)
+  activeDb = next
+  if (options?.open !== false) {
+    await next.open()
+  }
+  return next
+}
+
+export async function deleteStoryForgeDatabase(databaseName: string): Promise<void> {
+  if (activeDb.name === databaseName) {
+    activeDb.close()
+  }
+  await Dexie.delete(databaseName)
+}
+
+function getLiveTableProxy(tableName: string): Table {
+  const cached = tableProxyCache.get(tableName)
+  if (cached) return cached
+  const proxy = new Proxy({} as Table, {
+    get(_target, prop) {
+      const realTable = activeDb.table(tableName)
+      const value = Reflect.get(realTable, prop, realTable)
+      return typeof value === 'function' ? value.bind(realTable) : value
+    },
+    set(_target, prop, value) {
+      const realTable = activeDb.table(tableName)
+      return Reflect.set(realTable, prop, value, realTable)
+    },
+    has(_target, prop) {
+      return prop in activeDb.table(tableName)
+    },
+    ownKeys() {
+      return Reflect.ownKeys(activeDb.table(tableName))
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      return Reflect.getOwnPropertyDescriptor(activeDb.table(tableName), prop)
+    },
+  })
+  tableProxyCache.set(tableName, proxy)
+  return proxy
+}
+
+function resolveTransactionTableArg(arg: unknown): unknown {
+  if (Array.isArray(arg)) {
+    return arg.map(resolveTransactionTableArg)
+  }
+  if (
+    arg !== null
+    && typeof arg === 'object'
+    && typeof (arg as { name?: unknown }).name === 'string'
+    && Object.prototype.hasOwnProperty.call(STORYFORGE_STORES, (arg as { name: string }).name)
+  ) {
+    return activeDb.table((arg as { name: string }).name)
+  }
+  return arg
+}
+
+export const db: StoryForgeDB = new Proxy({} as StoryForgeDB, {
+  get(_target, prop) {
+    if (prop === 'transaction') {
+      return (...args: unknown[]) => {
+        const mapped = args.map((arg, index) => {
+          if (index === 0 || index === args.length - 1) return arg
+          return resolveTransactionTableArg(arg)
+        })
+        return Reflect.apply(activeDb.transaction, activeDb, mapped)
+      }
+    }
+    if (prop === 'table') {
+      return (name: string) =>
+        Object.prototype.hasOwnProperty.call(STORYFORGE_STORES, name)
+          ? getLiveTableProxy(name)
+          : activeDb.table(name)
+    }
+    if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(STORYFORGE_STORES, prop)) {
+      return getLiveTableProxy(prop)
+    }
+    const value = Reflect.get(activeDb, prop, activeDb)
+    return typeof value === 'function' ? value.bind(activeDb) : value
+  },
+  set(_target, prop, value) {
+    return Reflect.set(activeDb, prop, value, activeDb)
+  },
+  has(_target, prop) {
+    return prop in activeDb
+  },
+  getPrototypeOf() {
+    return StoryForgeDB.prototype
+  },
+})
+
+dbProxyRef = db

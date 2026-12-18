@@ -544,11 +544,12 @@ export const openAIGptImage2AdapterV1: ProductMediaProviderAdapterV1 = {
       : request.width === request.height
         ? '1024x1024'
         : request.width > request.height ? '1536x1024' : '1024x1536'
+    const targetModel = request.adapterId.split('.').slice(1).join('.')
     const response = await transport.request({
       adapterId: OPENAI_IMAGE_CAPABILITY.adapterId, requestId: request.requestId, method: 'POST',
       endpoint: '/v1/images/generations', allowedDataClasses: [...request.allowedDataClasses],
       body: {
-        model: 'gpt-image-2', prompt: request.prompt, n: request.count,
+        model: targetModel, prompt: request.prompt, n: request.count,
         size,
         output_format: 'png', quality: request.qualityProfile === 'prototype' ? 'low' : 'high',
       },
@@ -565,7 +566,7 @@ export const openAIGptImage2AdapterV1: ProductMediaProviderAdapterV1 = {
         data: decodeBase64(image.b64_json), expectedMimeTypes: ['image/png'], origin: 'generated',
         commercialUse: true, transport, response,
         metadata: {
-          model: 'gpt-image-2', providerSize: size,
+          model: targetModel, providerSize: size,
           requestedWidth: request.width, requestedHeight: request.height,
           revisedPrompt: typeof image.revised_prompt === 'string' ? image.revised_prompt : null,
         },

@@ -9,6 +9,7 @@ import {
   type PreparedChapterStreamV2,
 } from '../lib/agent/formal-ai-entry'
 import { getAIConfigRequiredCopy, isAIConfigReady } from '../lib/ai/config-readiness'
+import { isNimiConnectionRequiredError } from '../lib/nimi/ai-slots'
 import { useAIConfigStore } from '../stores/ai-config'
 import {
   type AIGenerationSession,
@@ -27,6 +28,8 @@ export interface UseAIStreamReturn {
   error: string | null
   /** 本次生成的 token 用量（流结束后可用） */
   tokenUsage: TokenUsage | null
+  /** 显式流终态（用于阻止未完成/中断片段被误当完成正文写入） */
+  completion: StreamResult['completion'] | null
   /** 当前会话对应的操作类型，用于组件卸载后恢复正确的采纳/重试语义。 */
   operation: string | null
   /**
@@ -60,6 +63,7 @@ export function useAIStream(sessionKey?: string): UseAIStreamReturn {
   const [isStreaming, setIsStreaming] = useState(false)
   const [error, setError] = useState<ProjectUiMessage | null>(null)
   const [tokenUsage, setTokenUsage] = useState<TokenUsage | null>(null)
+  const [completion, setCompletion] = useState<StreamResult['completion'] | null>(null)
   const [operation, setLocalOperation] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const sharedSession = useAIGenerationSessionStore(selectAIGenerationSession(sessionKey))
@@ -96,6 +100,7 @@ export function useAIStream(sessionKey?: string): UseAIStreamReturn {
     setOutput('')
     setError(null)
     setTokenUsage(null)
+    setCompletion(null)
     setLocalOperation(null)
   }, [sessionKey, stop])
 
@@ -123,6 +128,7 @@ export function useAIStream(sessionKey?: string): UseAIStreamReturn {
     setLocalOperation(session.operation)
     setError(session.error ?? null)
     setTokenUsage(session.tokenUsage ? { ...session.tokenUsage } : null)
+    setCompletion(session.output ? 'complete' : null)
     setIsStreaming(false)
   }, [patchShared, sessionKey, stop])
 
@@ -138,11 +144,13 @@ export function useAIStream(sessionKey?: string): UseAIStreamReturn {
     if (sessionKey) {
       sharedAbortControllers.get(sessionKey)?.abort()
       patchShared({ output: '', error: null, tokenUsage: null, isStreaming: true })
+      setCompletion(null)
     } else {
       abortRef.current?.abort()
       setOutput('')
       setError(null)
       setTokenUsage(null)
+      setCompletion(null)
       setIsStreaming(true)
     }
 
@@ -208,18 +216,26 @@ export function useAIStream(sessionKey?: string): UseAIStreamReturn {
       }
       if (controller.signal.aborted || !ownsRequest()) streamResult.completion = 'cancelled'
     } catch (err: unknown) {
-      streamResult.completion = controller.signal.aborted || (err as Error).name === 'AbortError' ? 'cancelled' : streamResult.completion ?? 'failed'
-      if ((err as Error).name === 'AbortError') {
-        // 用户主动停止，不算错误
-      } else if (!controller.signal.aborted && ownsRequest()) {
-        const errMsg = preserveProjectUiMessage(err, err instanceof Error ? err.message : new ProjectCopyText('/source_13a46616e16fe5e684349b20', '未知错误'))
-        if (sessionKey) patchShared({ error: errMsg })
-        else setError(errMsg)
+      if (isNimiConnectionRequiredError(err)) {
+        // Guest-preview Nimi gate prompted Nimi Center cleanly: do not show a redundant red error.
+        streamResult.completion = 'cancelled'
+      } else {
+        streamResult.completion = controller.signal.aborted || (err as Error).name === 'AbortError' ? 'cancelled' : streamResult.completion ?? 'failed'
+        if ((err as Error).name === 'AbortError') {
+          // 用户主动停止，不算错误
+        } else if (!controller.signal.aborted && ownsRequest()) {
+          const errMsg = preserveProjectUiMessage(err, err instanceof Error ? err.message : new ProjectCopyText('/source_13a46616e16fe5e684349b20', '未知错误'))
+          if (sessionKey) patchShared({ error: errMsg })
+          else setError(errMsg)
+        }
       }
     } finally {
       prepared?.signal?.removeEventListener('abort', stopPreparedTask)
       if (publishTimer != null) clearTimeout(publishTimer)
       publishOutput()
+      if (ownsRequest()) {
+        setCompletion(streamResult.completion ?? null)
+      }
       if (sessionKey) {
         // 同一会话可能已被重试；旧请求不得覆盖新请求状态。
         if (sharedAbortControllers.get(sessionKey) === controller) {
@@ -248,6 +264,7 @@ export function useAIStream(sessionKey?: string): UseAIStreamReturn {
       isStreaming: currentIsStreaming,
       error: currentError,
       tokenUsage: currentTokenUsage,
+      completion,
       operation: currentOperation,
       start,
       stop,
@@ -260,6 +277,7 @@ export function useAIStream(sessionKey?: string): UseAIStreamReturn {
       currentIsStreaming,
       currentError,
       currentTokenUsage,
+      completion,
       currentOperation,
       start,
       stop,

@@ -1,8 +1,8 @@
 import { useId } from 'react'
-import { getProjectCopy as getSfSettingsCopy } from "../../i18n/project-copy-browser"
 import { ProjectCopyMessage as SfProjectMessage2 } from "../../i18n/project-copy-react"
 import { ProjectCopyMessage as SfProjectMessage, useProjectCopy as useSfProjectCopy } from "../../i18n/project-copy-react"
 import { IS_SHOWCASE } from '../../lib/showcase/policy'
+import { isNimiMode } from '../../lib/nimi/mode'
 import ShowcaseNotice from '../showcase/ShowcaseNotice'
 /** Independent vector-service configuration. Local retrieval is automatic; no maintenance control is shown here. */
 import { hasUnmatchedSessionCredentialV1, useAIConfigStore } from '../../stores/ai-config'
@@ -18,16 +18,23 @@ function usesSiliconFlow(baseUrl: string): boolean {
     && (base === pair.direct || (base === pair.proxy && hasLocalProviderProxy())))
 }
 
-// 开发模式使用已登记的本地代理；生产预设在作者点击时改用对应直连地址。
-const PRESETS: Array<{ label: string; note: string; cfg: Partial<EmbeddingConfig> }> = [
-  { get label() { return getSfSettingsCopy().text("/source_20c614f7d0c9c007d1ce16e4") }, get note() { return getSfSettingsCopy().text("/source_7d5a1719bc523836f25ef021") }, cfg: { provider: 'custom', baseUrl: SILICONFLOW_PROXY, model: 'BAAI/bge-m3' } },
-  { get label() { return getSfSettingsCopy().text("/source_cdd704686a3b07033537992e") }, get note() { return getSfSettingsCopy().text("/source_7d5a1719bc523836f25ef021") }, cfg: { provider: 'qwen', baseUrl: '/qwen-proxy/compatible-mode/v1', model: 'text-embedding-v3' } },
-  { get label() { return getSfSettingsCopy().text("/source_42a2ce4193780baf54397ff2") }, get note() { return getSfSettingsCopy().text("/source_2195ec04d2826db88ddd4bed") }, cfg: { provider: 'glm', baseUrl: '/glm-proxy/api/paas/v4', model: 'embedding-3' } },
-  { get label() { return getSfSettingsCopy().text("/source_db37d7351d4155f037338d7f") }, get note() { return getSfSettingsCopy().text("/source_0a8b32a549347f71bf2f2bdc") }, cfg: { provider: 'ollama', baseUrl: 'http://localhost:11434/v1', model: 'bge-m3', apiKey: '' } },
-  { get label() { return getSfSettingsCopy().text("/source_9bf20c146a9473d29f7a42f8") }, get note() { return getSfSettingsCopy().text("/source_7d5a1719bc523836f25ef021") }, cfg: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'text-embedding-3-small' } },
-]
+// Nimi 模式下由 Nimi Center `embedding` slot 托管；非 Nimi 模式下不硬编码第三方供应商/模型预设。
+const PRESETS: Array<{ label: string; note: string; cfg: Partial<EmbeddingConfig> }> = []
 
 export default function EmbeddingConfigCard() {
+  if (isNimiMode()) {
+    return (
+      <div className="bg-bg-surface border border-border rounded-xl p-4 mb-6 flex items-center justify-between gap-3">
+        <div>
+          <p className="text-sm font-medium text-text-primary">Embedding (Nimi Center)</p>
+          <p className="text-xs text-text-muted mt-0.5">
+            Optional semantic retrieval slot managed in Nimi Center; falls back to keyword retrieval when unset.
+          </p>
+        </div>
+        <nimi-model-pill slot-id="embedding" />
+      </div>
+    )
+  }
   return IS_SHOWCASE ? <ShowcaseNotice /> : <EmbeddingConfigCardFull />
 }
 

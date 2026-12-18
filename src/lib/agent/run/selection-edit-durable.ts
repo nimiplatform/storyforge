@@ -7,6 +7,13 @@ import Dexie, { type Table, type Transaction } from 'dexie'
 import { db } from '../../db/schema'
 import type { AIConfig, Chapter, ChatMessage, WorkspaceScope, PromptTemplate } from '../../types'
 import type { AIRequestConfigResolution } from '../../ai/client'
+import { isNimiMode } from '../../nimi/mode'
+import {
+  isNimiConnectionRequiredError,
+  isNimiIncompleteResponseError,
+  resolveNimiSlotForTask,
+} from '../../nimi/ai-slots'
+import { requireNimiRuntimeForAI } from '../../nimi/ai-bridge'
 import { executeRegisteredAIEntryV1 } from '../formal-ai-entry'
 import {
   renderSelectionEditPromptV1,
@@ -572,6 +579,18 @@ export async function generateSelectionEditCandidateV1(input: {
   if (!Number.isInteger(workId)) throw new SelectionEditError('workMissing')
   // Resolve the complete request before opening a run; missing translations cannot leave a half-started run.
   const prompt = await promptSelectionEditEvidenceV1(request.action, request.selection.text, request.instruction, locale)
+  if (!request.runAI && isNimiMode()) {
+    const slotCategory = request.action === 'check'
+      ? 'prose.selection.audit'
+      : request.action === 'deai' || request.action === 'deai-full'
+        ? 'chapter.deai'
+        : 'chapter.toolbar'
+    const featureKey = request.action === 'check'
+      ? 'prose.selection.audit'
+      : `prose.selection.${request.action}`
+    const slotId = resolveNimiSlotForTask(slotCategory)
+    await requireNimiRuntimeForAI(slotId, featureKey, { signal: request.signal })
+  }
   const id = stepId(request.action)
   const authority = request.authority
   const maxInputTokens = request.action === 'deai-full' ? Math.max(8_000, request.selection.text.length * 2) : 8_000
@@ -653,6 +672,25 @@ export async function generateSelectionEditCandidateV1(input: {
       { ...meta, category: 'chapter.toolbar' }, request.signal, transport, undefined, request.resolution)
     request.signal?.throwIfAborted()
   } catch (error) {
+    if (isNimiConnectionRequiredError(error)) {
+      throw error
+    }
+    if (isNimiIncompleteResponseError(error) && error.partialText.trim()) {
+      try {
+        ({ snapshot } = await recordAgentRunArtifactV1({
+          scope: request.scope,
+          runId: snapshot.run.id,
+          artifactKind: 'raw-response',
+          content: error.partialText,
+          stepId: id,
+          attempt: 1,
+          expectedLastSequence: snapshot.projection.lastSequence,
+          assertCommitAuthority: authority?.assertCommitAuthority,
+        }))
+      } catch {
+        // Keep the original incomplete terminal error even if fragment archival fails.
+      }
+    }
     if (!request.signal?.aborted) await pauseUnsafeRun(request.scope, snapshot, 'selection-edit-model-outcome-unknown', authority)
     throw error
   }

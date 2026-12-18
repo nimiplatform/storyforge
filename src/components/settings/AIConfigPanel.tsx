@@ -30,6 +30,8 @@ import AITaskRoutingSection from './AITaskRoutingSection'
 import AIConnectionTestSection from './AIConnectionTestSection'
 import ThemeSelector from './ThemeSelector'
 import WorkCoverConnection from './WorkCoverConnection'
+import { isNimiMode } from '../../lib/nimi/mode'
+import NimiAISlotsPanel from '../nimi/NimiAISlotsPanel'
 
 export const PROVIDER_OPTIONS: { value: AIProvider; label: string; cors: boolean; hint: string }[] = [
   { value: 'codex', get label() { return getSfSettingsCopy().text("/source_b0d972e1018e01717362d4e4") }, cors: true, get hint() { return getSfSettingsCopy().text("/source_a8a3fe2556a4bc2426ff6d33") } },
@@ -59,6 +61,7 @@ const AIConnectionDeveloperTools = import.meta.env.DEV
   : null
 
 export default function AIConfigPanel({ showDeveloperTools = false }: { showDeveloperTools?: boolean }) {
+  if (isNimiMode()) return <NimiAISlotsPanel />
   return IS_SHOWCASE ? <ShowcaseNotice /> : <AIConfigPanelFull showDeveloperTools={import.meta.env.DEV && showDeveloperTools} />
 }
 
@@ -319,12 +322,12 @@ const sfDisplayProviderOptions = PROVIDER_OPTIONS
               {['custom', 'ollama'].includes(config.provider) && (
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   <button
-                    onClick={() => setConfig({ provider: 'custom', baseUrl: 'http://localhost:1234/v1', model: 'qwen3-14b' })}
+                    onClick={() => setConfig({ provider: 'custom', baseUrl: 'http://localhost:1234/v1', model: '' })}
                     className="text-xs px-2 py-1 rounded bg-bg-elevated text-text-secondary border border-border hover:text-accent hover:border-accent/50 transition-colors"
                   >
                     <SfProjectMessage id="/source_6b9727908e373676862e2de6" /></button>
                   <button
-                    onClick={() => setConfig({ provider: 'ollama', baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:7b' })}
+                    onClick={() => setConfig({ provider: 'custom', baseUrl: 'http://localhost:11434/v1', model: '' })}
                     className="text-xs px-2 py-1 rounded bg-bg-elevated text-text-secondary border border-border hover:text-accent hover:border-accent/50 transition-colors"
                   >
                     <SfProjectMessage id="/source_60fa74e27d07b2defbf3848f" /></button>

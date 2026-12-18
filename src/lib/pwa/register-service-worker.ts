@@ -1,6 +1,9 @@
+import { isNimiMode } from '../nimi/mode'
+
 const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 
 export function shouldRegisterStoryForgeServiceWorker(hostname = globalThis.location?.hostname ?? ''): boolean {
+  if (isNimiMode()) return false
   return !LOCAL_HOSTNAMES.has(hostname)
 }
 

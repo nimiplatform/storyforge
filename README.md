@@ -4,6 +4,8 @@
 
 <h1 align="center">StoryForge · 故事熔炉</h1>
 
+> **Nimi Dual-Carrier Novel Adaptation (`nimi` branch):** Adapted from upstream [yuanbw2025/storyforge](https://github.com/yuanbw2025/storyforge) at commit `825c995e` (MIT License) for Nimi Desktop (`managed-web`) and Hosted Web (`web`) as a focused novel-only studio (`app_id: storyforge.novel`). See [NIMI_APP.md](./NIMI_APP.md) / [NIMI_APP.zh.md](./NIMI_APP.zh.md) for Nimi user guidance.
+
 <p align="center"><strong>写出故事，也走进故事。</strong></p>
 
 <!-- readme-languages:start -->

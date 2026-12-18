@@ -57,6 +57,8 @@ import { useActiveWork } from '../../hooks/useActiveWork'
 import AutoBackupStatusNotice from '../system/AutoBackupStatusNotice'
 import { resolveWorkspaceScope } from '../../lib/workspace/ownership'
 import { readOwnedRows } from '../../lib/workspace/scope'
+import { isNimiMode } from '../../lib/nimi/mode'
+import NimiStorageBackupCard from '../nimi/NimiStorageBackupCard'
 
 type Tab = 'export' | 'backup'
 type ExportStatus = 'idle' | 'loading' | 'success' | 'error'
@@ -65,9 +67,11 @@ interface Props {
   project: Project
   onImported?: (newProjectId: number) => void
   onOpenStorageSettings?: () => void
+  /** True when embedded inside HomeBackup which already renders NimiStorageBackupCard. */
+  embeddedInHomeBackup?: boolean
 }
 
-export default function DataManagementPanel({ project, onImported, onOpenStorageSettings }: Props) {
+export default function DataManagementPanel({ project, onImported, onOpenStorageSettings, embeddedInHomeBackup = false }: Props) {
  const sfDisplayCopy2=useSfDisplayCopy2()
 
 
@@ -110,7 +114,7 @@ export default function DataManagementPanel({ project, onImported, onOpenStorage
         })}
       </div>
 
-      {activeTab === 'export'    && <ExportTab project={project} onImported={onImported} onOpenStorageSettings={onOpenStorageSettings} />}
+      {activeTab === 'export'    && <ExportTab project={project} onImported={onImported} onOpenStorageSettings={onOpenStorageSettings} embeddedInHomeBackup={embeddedInHomeBackup} />}
       {activeTab === 'backup'    && <BackupTab    project={project} onImported={onImported} />}
     </div>
   )
@@ -141,7 +145,7 @@ function RestoredReferenceReports({ projectId }: { projectId: number }) {
 }
 
 // ── 导出/导入 Tab ────────────────────────────────────────────
-function ExportTab({ project, onImported, onOpenStorageSettings }: Props) {
+function ExportTab({ project, onImported, onOpenStorageSettings, embeddedInHomeBackup = false }: Props) {
   const sfAttributeCopy = useSfDisplayCopy2()
 
   const sfProjectCopy3 = useSfProjectCopy2()
@@ -471,6 +475,10 @@ function ExportTab({ project, onImported, onOpenStorageSettings }: Props) {
     <div className="space-y-4">
       {status !== 'idle' && (
         <StatusBar status={status} message={message} />
+      )}
+
+      {isNimiMode() && !embeddedInHomeBackup && (
+        <NimiStorageBackupCard variant="panel" />
       )}
 
       {/* JSON */}

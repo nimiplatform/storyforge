@@ -39,10 +39,19 @@ function projectExamples(row: PromptTemplate, source: PromptSeed, native: Partia
   }
   return examples
 }
-const loaders = {
-  en: () => import('./prompts/en.json'), fr: () => import('./prompts/fr.json'),
-  de: () => import('./prompts/de.json'), it: () => import('./prompts/it.json'), es: () => import('./prompts/es.json'),
-}
+const unavailablePromptLocale = (): Promise<never> => Promise.reject(new Error('I18N_LOCALE_NOT_AVAILABLE'))
+const loaders = typeof __STORYFORGE_NIMI_MODE__ !== 'undefined' && __STORYFORGE_NIMI_MODE__
+  ? {
+      en: () => import('./prompts/en.json'),
+      fr: unavailablePromptLocale,
+      de: unavailablePromptLocale,
+      it: unavailablePromptLocale,
+      es: unavailablePromptLocale,
+    }
+  : {
+      en: () => import('./prompts/en.json'), fr: () => import('./prompts/fr.json'),
+      de: () => import('./prompts/de.json'), it: () => import('./prompts/it.json'), es: () => import('./prompts/es.json'),
+    }
 
 /** A resource failure never authorizes a Chinese seed or a different template. */
 export class PromptTranslationError extends Error {

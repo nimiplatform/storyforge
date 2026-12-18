@@ -12,8 +12,15 @@ export function isLangCode(value: unknown): value is LangCode {
   return typeof value === 'string' && SUPPORTED_LOCALES.some(code => code === value)
 }
 
+const NIMI_SELECTABLE_LOCALES = new Set<LangCode>(['zh-CN', 'en'])
+
 export function selectableLocales(includeDevelopment = false) {
-  return LOCALE_CATALOG.filter(locale => locale.ready || includeDevelopment)
+  return LOCALE_CATALOG.filter((locale) => {
+    if (typeof __STORYFORGE_NIMI_MODE__ !== 'undefined' && __STORYFORGE_NIMI_MODE__) {
+      return NIMI_SELECTABLE_LOCALES.has(locale.code)
+    }
+    return locale.ready || includeDevelopment
+  })
 }
 
 /** Region variants match the supported language, never a different language. */

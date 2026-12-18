@@ -30,8 +30,8 @@ import { walkOutlineChaptersInCanonicalOrder } from '../outline/canonical-outlin
 import { formatCurrentFactsContext, formatCharacterFactsContext } from '../fact-ledger/facts-context-text'
 import type { DossierPresentationV1 } from '../memory/consistency-dossier-text'
 import { resolveProjectionBoundary } from '../consistency/projection-boundary'
-import { retrieveChunks, embedQuery, readNarrativeSummaryContext, ensureChunkEmbeddings } from '../retrieval/retrieval'
-import { isEmbeddingReady, embeddingModelTag } from '../ai/adapters/embedding-adapter'
+import { retrieveChunks, embedQueryWithModel, readNarrativeSummaryContext, ensureChunkEmbeddings } from '../retrieval/retrieval'
+import { isEmbeddingReady } from '../ai/adapters/embedding-adapter'
 import { useAIConfigStore } from '../../stores/ai-config'
 import {CHAT_CONTEXT_SOURCE_TOKENS_V1, CHAT_COORDINATOR_SOURCE_TOKENS_V1} from '../character-interaction/source-budgets'
 import {
@@ -2080,21 +2080,23 @@ async function readRetrievedPassages(projectId: number, chapterId?: number | nul
     return await readNarrativeSummaryContext({ projectId, currentChapterId: chapterId, worldGroupId, scope: resolved, translate: t })
   }
 
-  // NS-5：若启用 embedding，按"章纲摘要 + 涉及角色"嵌一次查询向量 → 混合检索（失败自动退回关键词）
+  // NS-5：若启用 embedding，按"章纲摘要 + 涉及角色"嵌一次查询向量 → 混合检索（按实际 spaceId 严格分区，失败自动退回关键词）
   const embCfg = useAIConfigStore.getState().embedding
-  const queryEmbedding = isEmbeddingReady(embCfg)
-    ? await embedQuery([summary, ...queryTerms].filter(Boolean).join(' ').slice(0, 1000), embCfg, projectId)
+  const queryEmbed = isEmbeddingReady(embCfg)
+    ? await embedQueryWithModel([summary, ...queryTerms].filter(Boolean).join(' ').slice(0, 1000), embCfg, projectId)
     : null
+  const queryEmbedding = queryEmbed?.vector ?? null
+  const queryEmbeddingModel = queryEmbed?.modelTag ?? null
 
   let got
   try { got = await retrieveChunks({
     projectId, currentChapterId: chapterId, worldGroupId, queryTerms, queryEmbedding,
-    queryEmbeddingModel: queryEmbedding ? embeddingModelTag(embCfg) : null, topK: 6, scope: resolved,
+    queryEmbeddingModel, topK: 6, scope: resolved,
   }) } catch (error) { rethrowNarrativeIndexError(error, t) }
-  if (queryEmbedding && isEmbeddingReady(embCfg) && got.length) {
+  if (queryEmbedding && queryEmbeddingModel && isEmbeddingReady(embCfg) && got.length) {
     try {
-      await ensureChunkEmbeddings({ projectId, scope: resolved, cfg: embCfg, chunkIds: got.flatMap(row => row.chunk.id == null ? [] : [row.chunk.id]) })
-      got = await retrieveChunks({ projectId, currentChapterId: chapterId, worldGroupId, queryTerms, queryEmbedding, queryEmbeddingModel: embeddingModelTag(embCfg), topK: 6, scope: resolved })
+      const ensured = await ensureChunkEmbeddings({ projectId, scope: resolved, cfg: embCfg, chunkIds: got.flatMap(row => row.chunk.id == null ? [] : [row.chunk.id]) })
+      got = await retrieveChunks({ projectId, currentChapterId: chapterId, worldGroupId, queryTerms, queryEmbedding, queryEmbeddingModel: ensured.modelTag ?? queryEmbeddingModel, topK: 6, scope: resolved })
     } catch { /* Optional vectors cannot block the existing verified local retrieval. */ }
   }
   const hierarchy = await readNarrativeSummaryContext({ projectId, currentChapterId: chapterId, worldGroupId, scope: resolved, translate: t })

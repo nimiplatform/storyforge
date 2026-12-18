@@ -5,40 +5,115 @@ import { normalizeOpenAIBaseUrl } from '../openai-endpoint'
 /**
  * NS-5 · Embedding 适配器 — 语义检索通道的唯一出口。
  *
- * 走 OpenAI 兼容 /embeddings 端点（{model, input:[...]} → {data:[{embedding:[...]}]}）。
- * 批量嵌入（一次多段省往返）；带超时与取消；消耗记到 'retrieval.embed' 分类。
- * 失败抛错由调用方决定降级——绝不污染主流程。
+ * 在 Nimi 模式下走 `scope.client.ai.scenario.execute({ type: 'text-embed', ... })`（可选 `embedding` slot），
+ * 严格按 Runtime 返回的实际 `spaceId` 分区缓存向量；未连接或未配置 `embedding` slot 时静默返回不可用，
+ * 优雅降级到本地关键词检索（绝不被动弹登录窗）。
+ *
+ * 非 Nimi 模式下走 OpenAI 兼容 /embeddings 端点。
  */
 import type { EmbeddingConfig } from '../../types'
 import { IS_MODEL_DISABLED_BUILD, assertGenerationAvailable } from '../../showcase/policy'
 import { recordUsage } from '../usage-log'
 import { estimateTokens } from '../context-budget'
+import { isNimiMode } from '../../nimi/mode'
+import { executeNimiTextEmbed } from '../../nimi/ai-bridge'
+import {
+  getActiveNimiScope,
+  getCachedNimiSlotState,
+  isNimiSlotPassivelyReady,
+} from '../../nimi/runtime-bridge-state'
 
-/** 当前向量所属连接标识（模型、端点及凭据作用域隔离；旧标签只作不可复用缓存）。 */
-export function embeddingModelTag(cfg: EmbeddingConfig): string {
+let lastObservedNimiSpaceId: string | null = null
+
+export function nimiEmbeddingSpaceTag(spaceId: string): string {
+  return `embedding-nimi-v1:${spaceId}`
+}
+
+export function getObservedNimiEmbeddingSpaceId(): string | null {
+  return lastObservedNimiSpaceId
+}
+
+export function resetObservedNimiEmbeddingSpace(): void {
+  lastObservedNimiSpaceId = null
+}
+
+/** 当前向量所属连接标识（Nimi 模式下按实际 Runtime `spaceId` 分区隔离，绝不跨空间混算）。 */
+export function embeddingModelTag(cfg: EmbeddingConfig, observedSpaceId?: string | null): string {
+  if (isNimiMode()) {
+    const effectiveSpace = observedSpaceId?.trim() || lastObservedNimiSpaceId
+    if (effectiveSpace) {
+      return nimiEmbeddingSpaceTag(effectiveSpace)
+    }
+    const slot = getCachedNimiSlotState('embedding')
+    if (slot && slot.source !== 'unset' && slot.modelName) {
+      return `embedding-nimi-slot-v1:${slot.source}:${slot.modelName}`
+    }
+    return 'embedding-nimi-unset'
+  }
   return `embedding-v2:${bytesToHex(sha256(new TextEncoder().encode(JSON.stringify([cfg.provider, cfg.model, normalizeOpenAIBaseUrl(cfg.baseUrl).baseUrl, cfg.apiKey]))))}`
 }
 
-/** 配置是否可用于真正发起嵌入调用。 */
+/** 配置是否可用于真正发起嵌入调用（Nimi 模式下仅被动检查连接与可选 embedding slot，绝不弹登录）。 */
 export function isEmbeddingReady(cfg: EmbeddingConfig | null | undefined): cfg is EmbeddingConfig {
+  if (isNimiMode()) {
+    return !IS_MODEL_DISABLED_BUILD && isNimiSlotPassivelyReady('embedding')
+  }
   return !IS_MODEL_DISABLED_BUILD && !!(cfg && cfg.provider !== 'codex' && cfg.enabled && cfg.baseUrl && cfg.model && (cfg.apiKey || cfg.provider === 'ollama'))
 }
 
 const EMBED_TIMEOUT_MS = 60_000
 
-/**
- * 批量把文本嵌成向量。返回与 input 等长、同序的向量数组。
- * 任一失败抛错（调用方据此降级到纯关键词）。
- */
-export async function embedTexts(
+export interface EmbedTextsResultWithMeta {
+  readonly vectors: number[][]
+  readonly spaceId: string | null
+  readonly modelTag: string
+}
+
+export async function embedTextsWithMeta(
   texts: string[],
   cfg: EmbeddingConfig,
   projectId?: number | null,
   signal?: AbortSignal,
-): Promise<number[][]> {
+  options?: { readonly purpose?: 'retrieval-document' | 'retrieval-query' },
+): Promise<EmbedTextsResultWithMeta> {
   assertGenerationAvailable()
+  if (!texts.length) {
+    return { vectors: [], spaceId: lastObservedNimiSpaceId, modelTag: embeddingModelTag(cfg) }
+  }
+
+  if (isNimiMode()) {
+    const scope = getActiveNimiScope()
+    if (!scope || !isNimiSlotPassivelyReady('embedding')) {
+      throw new SfProjectCopyError('/source_5a9aaad5d3053cbf1e5290bd', 'Nimi 可选 embedding 槽位未就绪；已自动回退关键词检索。')
+    }
+    const result = await executeNimiTextEmbed({
+      scope,
+      texts,
+      purpose: options?.purpose ?? 'retrieval-document',
+      signal,
+    })
+    lastObservedNimiSpaceId = result.spaceId
+    const modelTag = nimiEmbeddingSpaceTag(result.spaceId)
+    const inputTokens = result.usage?.inputTokens ?? texts.reduce((s, t) => s + estimateTokens(t), 0)
+    const slotModel = getCachedNimiSlotState('embedding')?.modelName || `nimi-embedding:${result.spaceId}`
+    void recordUsage({
+      projectId: projectId ?? null,
+      timestamp: Date.now(),
+      category: 'retrieval.embed',
+      provider: cfg.provider,
+      model: slotModel,
+      taskKind: 'analysis',
+      inputTokens,
+      outputTokens: 0,
+    })
+    return {
+      vectors: result.vectors,
+      spaceId: result.spaceId,
+      modelTag,
+    }
+  }
+
   if (cfg.provider === 'codex') throw new SfProjectCopyError("/source_5a9aaad5d3053cbf1e5290bd", 'Codex 本机订阅连接不提供向量嵌入；请配置独立的 Embedding API。')
-  if (!texts.length) return []
   const baseUrl = cfg.baseUrl.replace(/\/+$/, '')
   const controller = new AbortController()
   const onAbort = () => controller.abort()
@@ -97,9 +172,27 @@ export async function embedTexts(
       inputTokens,
       outputTokens: 0,
     })
-    return out
+    return {
+      vectors: out,
+      spaceId: null,
+      modelTag: embeddingModelTag(cfg),
+    }
   } finally {
     clearTimeout(timer)
     if (signal) signal.removeEventListener('abort', onAbort)
   }
+}
+
+/**
+ * 批量把文本嵌成向量。返回与 input 等长、同序的向量数组。
+ * 任一失败抛错（调用方据此降级到纯关键词）。
+ */
+export async function embedTexts(
+  texts: string[],
+  cfg: EmbeddingConfig,
+  projectId?: number | null,
+  signal?: AbortSignal,
+): Promise<number[][]> {
+  const result = await embedTextsWithMeta(texts, cfg, projectId, signal)
+  return result.vectors
 }

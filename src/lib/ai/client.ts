@@ -24,6 +24,23 @@ import { resolveAIConfigForTask, type AITaskKind } from './task-routing'
 import { AICompletionResponseErrorV1, inspectCompletionResponseV1, requireCompletionTextV1 } from './completion-response'
 import { allowsSamplingTemperature, targetsOfficialProvider, usesKimiK3RequestParametersV1 } from './provider-model-lifecycle'
 import { supportsAgnesThinkingModeV1 } from './agnes-parameters'
+import { isNimiMode } from '../nimi/mode'
+import {
+  isNimiConnectionRequiredError,
+  isNimiIncompleteResponseError,
+  resolveNimiSlotForTask,
+} from '../nimi/ai-slots'
+import {
+  buildNimiSlotSelection,
+  buildNimiTextTurnSpec,
+  executeNimiTextGenerate,
+  readNimiFrozenSlotContext,
+  requireNimiRuntimeForAI,
+  streamNimiTextTurn,
+  type NimiFrozenSlotContextV1,
+  type NimiTextTurnRunObservation,
+} from '../nimi/ai-bridge'
+import { getCachedNimiSlotState } from '../nimi/runtime-bridge-state'
 
 /** 调用元信息（用于消耗统计分类） */
 export interface AICallMeta {
@@ -66,7 +83,7 @@ export interface AIRequestSettingsV1 {
   version: 'ai-request-settings-v1'
   provider: AIConfig['provider']
   model: string
-  transport: 'openai-compatible' | 'codex-bridge'
+  transport: 'openai-compatible' | 'codex-bridge' | 'nimi-runtime-v1'
   stream: boolean
   /** Configured values are distinct from provider-specific transmitted values. */
   requested: { temperature: number | null; maxTokens: number | null }
@@ -84,6 +101,26 @@ export function describeResolvedAIRequestSettingsV1(
   messages: ReadonlyArray<{ role: ChatMessage['role']; content: unknown }> = [],
 ): AIRequestSettingsV1 {
   const config = { ...resolution.config, maxTokens: 0 }
+  if (isNimiMode()) {
+    const slotId = resolveNimiSlotForTask(undefined, resolution.taskKind)
+    const slotState = getCachedNimiSlotState(slotId)
+    const parameters: Record<string, unknown> = { slotId }
+    if (options?.responseFormat === 'json_object') {
+      parameters.response_format = { type: 'json_object' }
+    } else if (options?.jsonSchema) {
+      parameters.response_format = { type: 'json_schema', name: options.jsonSchema.name }
+    }
+    return {
+      version: 'ai-request-settings-v1',
+      provider: config.provider,
+      model: slotState?.modelName || `nimi-slot:${slotId}`,
+      transport: 'nimi-runtime-v1',
+      stream,
+      requested: { temperature: config.temperature ?? null, maxTokens: config.maxTokens ?? null },
+      parameters,
+      ...(options?.capacityPolicy ? { capacityPolicy: options.capacityPolicy } : {}),
+    }
+  }
   const modelCapacity = freezeModelCapacityV1(config)
   const parameters: Record<string, unknown> = {}
   if (config.provider !== 'codex') {
@@ -432,6 +469,55 @@ export async function* streamChat(
   assertGenerationAvailable()
   const resolved = frozenResolution ?? resolveRequestConfig(config, meta)
   warnRouteFallback(resolved, meta)
+  if (isNimiMode()) {
+    const formalEntryId = (meta as { formalEntryId?: string } | undefined)?.formalEntryId
+    const slotId = resolveNimiSlotForTask(meta?.category, resolved.taskKind, formalEntryId)
+    const scope = await requireNimiRuntimeForAI(slotId, formalEntryId || meta?.category || 'ai.stream', { signal })
+    const trimmed = completeRequestContext(messages, resolved.config)
+    if (result) {
+      delete result.usage
+      delete result.finishReason
+      delete result.completion
+    }
+    if (result?.beforeModelDispatch) {
+      await assertModelDispatchGuardV1(result, signal)
+      result.requestLifecycle = { phase: 'request-dispatched', responseStatus: null }
+    }
+    const spec = buildNimiTextTurnSpec(trimmed.messages, undefined, {
+      temperature: resolved.config.temperature,
+    })
+    const observation: NimiTextTurnRunObservation = {
+      text: '',
+      completion: 'unknown',
+      finishReason: null,
+      toolCalls: [],
+    }
+    try {
+      yield* streamNimiTextTurn({
+        scope,
+        slotId,
+        spec,
+        signal,
+        observation,
+      })
+    } finally {
+      if (result) {
+        result.completion = observation.completion === 'incomplete' ? 'unknown' : observation.completion
+        if (observation.finishReason) result.finishReason = observation.finishReason
+        if (observation.usage) result.usage = { ...observation.usage }
+        if (result.beforeModelDispatch && observation.completion !== 'cancelled') {
+          result.requestLifecycle = { phase: 'response-observed', responseStatus: null }
+        }
+      }
+      if (observation.usage) {
+        const modelLabel = observation.configuration?.localLoadoutRef
+          || getCachedNimiSlotState(slotId)?.modelName
+          || `nimi-slot:${slotId}`
+        void recordUsage(usageEntry(meta, { ...resolved.config, model: modelLabel }, resolved.taskKind, observation.usage))
+      }
+    }
+    return
+  }
   config = await prepareModelCapacityV1(resolved.config)
   const trimmed = completeRequestContext(messages, config)
 
@@ -607,6 +693,52 @@ export async function chat(
   }
   const resolved = frozenResolution ?? resolveRequestConfig(config, meta)
   warnRouteFallback(resolved, meta)
+  if (isNimiMode()) {
+    const formalEntryId = (meta as { formalEntryId?: string } | undefined)?.formalEntryId
+    const slotId = resolveNimiSlotForTask(meta?.category, resolved.taskKind, formalEntryId)
+    const scope = await requireNimiRuntimeForAI(slotId, formalEntryId || meta?.category || 'ai.chat', { signal })
+    const trimmed = completeRequestContext(messages, resolved.config, estimateChatRequestOptionsTokens(options))
+    if (result?.beforeModelDispatch) await assertModelDispatchGuardV1(result, signal)
+    if (result) {
+      result.requestLifecycle = { phase: 'request-dispatched', responseStatus: null }
+    }
+    const spec = buildNimiTextTurnSpec(trimmed.messages, options, {
+      temperature: resolved.config.temperature,
+    })
+    const observation = await executeNimiTextGenerate({
+      scope,
+      slotId,
+      spec,
+      signal,
+      allowToolCallsOnly: Boolean(options?.tools?.length && result),
+    })
+    if (result) {
+      result.requestLifecycle = { phase: 'response-observed', responseStatus: null }
+      if (observation.finishReason) result.finishReason = observation.finishReason
+      if (observation.usage) {
+        result.usage = { ...observation.usage }
+        if (result.captureProviderTokenUsage) {
+          result.providerTokenUsage = { ...observation.usage }
+        }
+      }
+      if (observation.toolCalls.length > 0) {
+        result.toolCallsPresent = true
+        result.toolCalls = observation.toolCalls.map(tc => ({
+          id: tc.id,
+          type: 'function',
+          function: {
+            name: tc.name,
+            arguments: typeof tc.arguments === 'string' ? tc.arguments : JSON.stringify(tc.arguments),
+          },
+        }))
+      }
+    }
+    if (observation.usage) {
+      const modelLabel = getCachedNimiSlotState(slotId)?.modelName || `nimi-slot:${slotId}`
+      void recordUsage(usageEntry(meta, { ...resolved.config, model: modelLabel }, resolved.taskKind, observation.usage))
+    }
+    return observation.text
+  }
   config = await prepareModelCapacityV1(resolved.config)
   const trimmed = completeRequestContext(messages, config, estimateChatRequestOptionsTokens(options))
 
@@ -784,6 +916,7 @@ interface AssessmentStateV2 {
   capacity: ModelCapacityFactsV2
   routeHash: string
   native?: NativeCodexAssessmentContextV2
+  nimi?: NimiFrozenSlotContextV1
   meter: CompleteRequestMeterV2
   now: number
 }
@@ -822,6 +955,49 @@ function plainOptionsV2(options: ChatRequestOptions): ChatRequestOptions {
   if (Object.keys(options).some(key => !allowed.includes(key))) throw new SfProjectCopyError("/source_a046d4209d791dc8f785a727", '冻结请求选项含未登记字段。')
   return structuredClone(options)
 }
+function buildNimiFrozenWireDescriptorV2(
+  nimi: NimiFrozenSlotContextV1,
+  messages: readonly ChatMessage[],
+  stream: boolean,
+  options: ChatRequestOptions,
+  parameters: { readonly temperature?: number; readonly maxTokens?: number | null },
+) {
+  const spec = buildNimiTextTurnSpec(messages, options, parameters)
+  const selection = buildNimiSlotSelection(nimi.slotId, nimi)
+  return {
+    descriptor: {
+      transport: 'nimi-runtime-v1' as const,
+      slotId: nimi.slotId,
+      configRevision: nimi.configRevision,
+      localLoadoutRef: nimi.localLoadoutRef,
+      localLoadoutRevision: nimi.localLoadoutRevision,
+      routeKind: nimi.routeKind,
+      model: nimi.modelName,
+      stream,
+      selection,
+      request: spec,
+    },
+    spec,
+    selection,
+  }
+}
+
+function buildNimiCapacityFactsV2(nimi: NimiFrozenSlotContextV1, routeHash: string, now: number): ModelCapacityFactsV2 {
+  const expiresAt = now + 30 * 60_000
+  const sourceId = `nimi-ai-config:${nimi.slotId}${nimi.configRevision ? `@rev:${nimi.configRevision}` : ''}`
+  return {
+    version: 2,
+    routeHash,
+    contextTokens: nimi.contextTokens !== null
+      ? { tokens: nimi.contextTokens, basis: 'service', sourceId, verifiedAt: now, expiresAt }
+      : null,
+    inputTokens: null,
+    outputTokens: nimi.maxOutputTokens !== null
+      ? { tokens: nimi.maxOutputTokens, basis: 'service', sourceId, verifiedAt: now, expiresAt }
+      : null,
+  }
+}
+
 /** Metadata preparation is outside fits. The existing capacity discovery and
  * routing remain the only source; no inference probe is performed. */
 export async function freezeAIRequestAssessmentContextV2(
@@ -829,11 +1005,30 @@ export async function freezeAIRequestAssessmentContextV2(
   meter: CompleteRequestMeterV2 = wire => ({ tokens: estimateTokens(wire), method: 'storyforge-json-estimate', version: '1', reliability: 'estimate' }),
 ): Promise<FrozenRequestAssessmentContextV2> {
   const resolved = structuredClone(resolution)
+  const now = Date.now()
+  if (isNimiMode()) {
+    const slotId = resolveNimiSlotForTask(undefined, resolved.taskKind)
+    const scope = await requireNimiRuntimeForAI(slotId, 'prose.preflight')
+    const nimi = await readNimiFrozenSlotContext(scope, slotId)
+    const routeHash = await hashCanonicalValue({
+      transport: nimi.transport,
+      slotId: nimi.slotId,
+      configRevision: nimi.configRevision,
+      localLoadoutRef: nimi.localLoadoutRef,
+      localLoadoutRevision: nimi.localLoadoutRevision,
+      routeKind: nimi.routeKind,
+      modelName: nimi.modelName,
+      taskKind: resolved.taskKind,
+    })
+    const capacity = buildNimiCapacityFactsV2(nimi, routeHash, now)
+    const context = requestOpaqueV2<FrozenRequestAssessmentContextV2>()
+    assessmentsV2.set(context, { resolution: resolved, routeHash, now, meter, capacity, nimi })
+    return context
+  }
   resolved.config = await prepareModelCapacityV1(resolved.config)
   const connection = freezeModelCapacityV1(resolved.config)
   const routeHash = await hashCanonicalValue({ bindingHash: connection.bindingHash, provider: resolved.config.provider,
     model: resolved.config.model, taskKind: resolved.taskKind, presetId: resolved.presetId, fallbackReason: resolved.fallbackReason ?? null })
-  const now = Date.now()
   const context = requestOpaqueV2<FrozenRequestAssessmentContextV2>()
   assessmentsV2.set(context, { resolution: resolved, routeHash, now, meter,
     capacity: projectModelCapacityFactsV2(resolved.config, routeHash, now),
@@ -843,6 +1038,21 @@ export async function freezeAIRequestAssessmentContextV2(
 }
 function sentParametersV2(wire: string): Record<string, unknown> {
   const body = JSON.parse(wire) as Record<string, unknown>
+  if (body.transport === 'nimi-runtime-v1' && body.request && typeof body.request === 'object') {
+    const req = body.request as Record<string, unknown>
+    return Object.fromEntries([
+      ['transport', body.transport],
+      ['slotId', body.slotId],
+      ['configRevision', body.configRevision],
+      ...(body.localLoadoutRef ? [['localLoadoutRef', body.localLoadoutRef]] : []),
+      ...(body.localLoadoutRevision ? [['localLoadoutRevision', body.localLoadoutRevision]] : []),
+      ['routeKind', body.routeKind],
+      ['model', body.model],
+      ...(req.temperature !== undefined ? [['temperature', req.temperature]] : []),
+      ...(req.maxTokens !== undefined ? [['max_tokens', req.maxTokens]] : []),
+      ...(req.responseFormat !== undefined ? [['responseFormat', structuredClone(req.responseFormat)]] : []),
+    ])
+  }
   return Object.fromEntries(['model','temperature','max_tokens','max_completion_tokens','thinking','reasoning_effort','chat_template_kwargs','responseFormat','receiptRetention']
     .filter(key => body[key] !== undefined).map(key => [key, structuredClone(body[key])]))
 }
@@ -858,9 +1068,14 @@ export function createAIRequestAssessorV2(context: FrozenRequestAssessmentContex
     const output = explicit
     const outputBasis: AIRequestEvidenceV2['wireOutputBasis'] = explicit !== null ? 'explicit-author-constraint' : 'provider-managed'
     if (state.native && options.tools?.length) throw new SfProjectCopyError("/source_14235b6ade64ff2f3a34001b", '本机 Codex 不支持原生 tool_calls。')
-    const wire = state.native
-      ? serializeNativeCodexAssessmentV2(state.native, messages, options.jsonSchema?.schema, options.responseFormat)
-      : buildRequest(state.resolution.config, messages, stream, options, { tokens: output }).body
+    const wire = state.nimi
+      ? canonicalStringify(buildNimiFrozenWireDescriptorV2(state.nimi, messages, stream, options, {
+          temperature: state.resolution.config.temperature,
+          maxTokens: output,
+        }).descriptor)
+      : state.native
+        ? serializeNativeCodexAssessmentV2(state.native, messages, options.jsonSchema?.schema, options.responseFormat)
+        : buildRequest(state.resolution.config, messages, stream, options, { tokens: output }).body
     const measured = state.meter(wire, messages, options)
     const decision = assessCompleteRequestCapacityV2({ capacity: state.capacity, measurement: measured, wireOutputTokens: state.native ? null : output, now: state.now })
     const parameters = sentParametersV2(wire)
@@ -1015,11 +1230,151 @@ async function dispatchPreparedRequestV2(
   const startedAt = Date.now()
   const routedConfig = state.assessment.resolution.config
   const accountingMeta = { projectId: meta?.projectId ?? null, category: meta?.category ?? '' }
-  const log = state.native ? null : createLog({ type: streaming ? 'stream' : 'chat', provider: routedConfig.provider, model: routedConfig.model,
+  const log = state.native || state.assessment.nimi ? null : createLog({ type: streaming ? 'stream' : 'chat', provider: routedConfig.provider, model: routedConfig.model,
     url: buildOpenAIEndpoint(routedConfig.baseUrl, 'chat/completions'), status: 'pending' },
     { sensitiveValues: [routedConfig.apiKey], baseUrl: routedConfig.baseUrl })
   try {
-    if (state.native) {
+    if (state.assessment.nimi) {
+      const nimi = state.assessment.nimi
+      const { descriptor, spec, selection } = buildNimiFrozenWireDescriptorV2(
+        nimi,
+        state.messages,
+        state.stream,
+        state.options,
+        { temperature: state.assessment.resolution.config.temperature, maxTokens: state.output },
+      )
+      if (canonicalStringify(descriptor) !== state.wire) {
+        throw new SfProjectCopyError("/source_0e2483f9ce987f8825e4a1e9", '派发字节与冻结字节不一致。')
+      }
+      const scope = await requireNimiRuntimeForAI(nimi.slotId, meta?.category || 'prose.dispatch', { signal })
+      await assertModelDispatchGuardV1(receipt, signal)
+      signal?.throwIfAborted()
+      receipt.requestLifecycle = { phase: 'request-dispatched', responseStatus: null }
+
+      if (state.stream) {
+        const observation: NimiTextTurnRunObservation = {
+          text: '',
+          completion: 'unknown',
+          finishReason: null,
+          toolCalls: [],
+        }
+        try {
+          for await (const delta of streamNimiTextTurn({
+            scope,
+            slotId: nimi.slotId,
+            spec,
+            selection,
+            signal,
+            observation,
+          })) {
+            response.text += delta
+            await state.observer.onPublicDelta?.(delta)
+            publishDelta?.(delta)
+          }
+        } catch (streamError) {
+          if (isNimiIncompleteResponseError(streamError)) {
+            response.finishReason = observation.finishReason
+            if (observation.usage) {
+              response.usage.inputTokens = observation.usage.inputTokens
+              response.usage.outputTokens = observation.usage.outputTokens
+              response.usage.totalTokens = observation.usage.totalTokens
+            }
+            response.completion = streamError.completion === 'cancelled' ? 'unknown' : streamError.completion
+            response.wireDigest = await sha256Text(canonicalStringify({
+              transport: 'nimi-runtime-v1',
+              slotId: nimi.slotId,
+              configRevision: nimi.configRevision,
+              finishReason: response.finishReason,
+              completion: response.completion,
+              textLength: response.text.length,
+            }))
+          }
+          throw streamError
+        }
+        receipt.requestLifecycle = { phase: 'response-observed', responseStatus: null }
+        response.finishReason = observation.finishReason
+        if (observation.usage) {
+          response.usage.inputTokens = observation.usage.inputTokens
+          response.usage.outputTokens = observation.usage.outputTokens
+          response.usage.totalTokens = observation.usage.totalTokens
+        }
+        response.completion = observation.completion === 'cancelled' ? 'unknown' : observation.completion
+        response.wireDigest = await sha256Text(canonicalStringify({
+          transport: 'nimi-runtime-v1',
+          slotId: nimi.slotId,
+          configRevision: observation.configuration?.revision ?? nimi.configRevision,
+          localLoadoutRef: observation.configuration?.localLoadoutRef ?? nimi.localLoadoutRef,
+          localLoadoutRevision: observation.configuration?.localLoadoutRevision ?? nimi.localLoadoutRevision,
+          finishReason: response.finishReason,
+          completion: response.completion,
+          textLength: response.text.length,
+          usage: response.usage,
+        }))
+      } else {
+        try {
+          const observation = await executeNimiTextGenerate({
+            scope,
+            slotId: nimi.slotId,
+            spec,
+            selection,
+            signal,
+            allowToolCallsOnly: Boolean(state.options.tools?.length),
+          })
+          receipt.requestLifecycle = { phase: 'response-observed', responseStatus: null }
+          response.text = observation.text
+          response.finishReason = observation.finishReason
+          if (observation.usage) {
+            response.usage.inputTokens = observation.usage.inputTokens
+            response.usage.outputTokens = observation.usage.outputTokens
+            response.usage.totalTokens = observation.usage.totalTokens
+          }
+          response.completion = observation.completion === 'cancelled' ? 'unknown' : observation.completion
+          if (publishDelta && response.text) {
+            await state.observer.onPublicDelta?.(response.text)
+            publishDelta(response.text)
+          }
+          response.wireDigest = await sha256Text(canonicalStringify({
+            transport: 'nimi-runtime-v1',
+            slotId: nimi.slotId,
+            configRevision: nimi.configRevision,
+            finishReason: response.finishReason,
+            completion: response.completion,
+            textLength: response.text.length,
+            usage: response.usage,
+          }))
+        } catch (execError) {
+          if (isNimiIncompleteResponseError(execError)) {
+            receipt.requestLifecycle = { phase: 'response-observed', responseStatus: null }
+            response.text = execError.partialText
+            response.finishReason = execError.finishReason === 'length'
+              ? 'length'
+              : execError.finishReason === 'content_filter' || execError.finishReason === 'content-filter'
+                ? 'content_filter'
+                : execError.finishReason === 'stop'
+                  ? 'stop'
+                  : 'unknown'
+            response.completion = execError.completion === 'cancelled' ? 'unknown' : execError.completion
+            response.wireDigest = await sha256Text(canonicalStringify({
+              transport: 'nimi-runtime-v1',
+              slotId: nimi.slotId,
+              configRevision: nimi.configRevision,
+              finishReason: response.finishReason,
+              completion: response.completion,
+              textLength: response.text.length,
+            }))
+          }
+          throw execError
+        }
+      }
+      if (response.usage.inputTokens !== undefined && response.usage.outputTokens !== undefined) {
+        void recordUsage(usageEntry(
+          accountingMeta,
+          { ...routedConfig, model: nimi.modelName },
+          state.assessment.resolution.taskKind,
+          { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens },
+        ))
+      }
+    } else if (state.native) {
       for await (const delta of loggedCodex(state.messages, state.assessment.resolution.config, resolved.taskKind, meta, signal, receipt,
         state.options.jsonSchema?.schema, state.options.responseFormat, undefined, state.native)) {
         response.text += delta
@@ -1141,6 +1496,11 @@ async function dispatchPreparedRequestV2(
     if (response.completion !== 'complete') throw new SfProjectCopyError("/source_9ea219cd2e7007fd82a3d8d4", '已保留可见原答与真实终态，当前请求尚未完整完成，不会自动重发。')
     return response.text
   } catch (error) {
+    // If Nimi connection was required BEFORE external dispatch, rethrow cleanly without
+    // wrapping as PreparedRequestStoppedV2 so guest-preview UI doesn't treat it as a failed call.
+    if (isNimiConnectionRequiredError(error) && receipt.requestLifecycle?.phase === 'pre-dispatch') {
+      throw error
+    }
     // A native failure can still carry observed usage; preserve only measured
     // fields, including zero, and never manufacture missing dimensions.
     if (state.native) for (const key of ['inputTokens','outputTokens','totalTokens'] as const) {

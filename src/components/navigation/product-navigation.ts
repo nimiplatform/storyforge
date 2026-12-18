@@ -1,12 +1,15 @@
 import { ProjectCopyError as SfProjectCopyError } from "../../i18n/project-copy-value"
 import { products } from '../../../ui-preview/src/catalog'
 import { translate, useTranslation, type LangCode, type MessageKey } from '../../i18n'
+import { isNimiMode } from '../../lib/nimi/mode'
 import {
   currentExperimentalProductOptInV1,
   currentProductCatalogChannelV1,
   evaluateProductEntryV1,
   productCatalogIdForNavigationV1,
 } from '../../lib/product/product-catalog'
+
+const NIMI_NOVEL_NAV_IDS = new Set(['home', 'world', 'long', 'short'])
 
 // Keep the approved catalog's order and admission checks; labels are presentation only.
 const NAVIGATION_LABEL_KEYS = {
@@ -22,7 +25,7 @@ function navigationLabelKey(id: string): MessageKey {
   return NAVIGATION_LABEL_KEYS[id as keyof typeof NAVIGATION_LABEL_KEYS]
 }
 
-export const PRODUCT_NAVIGATION = products.filter(product => {
+const ALL_PRODUCT_NAVIGATION = products.filter(product => {
   const productId = productCatalogIdForNavigationV1(product.id)
   return productId === null || evaluateProductEntryV1({
     productId, channel: currentProductCatalogChannelV1(),
@@ -32,12 +35,20 @@ export const PRODUCT_NAVIGATION = products.filter(product => {
   id: product.id, labelKey: navigationLabelKey(product.id), path: product.id === 'home' ? '/' : `/${product.id}`,
 }))
 
+function activeProductNavigation() {
+  return isNimiMode()
+    ? ALL_PRODUCT_NAVIGATION.filter(item => NIMI_NOVEL_NAV_IDS.has(item.id))
+    : ALL_PRODUCT_NAVIGATION
+}
+
+export const PRODUCT_NAVIGATION = activeProductNavigation()
+
 export function getProductNavigation(locale: LangCode) {
-  return PRODUCT_NAVIGATION.map(item => ({ ...item, label: translate(locale, item.labelKey) }))
+  return activeProductNavigation().map(item => ({ ...item, label: translate(locale, item.labelKey) }))
 }
 
 /** Subscribe every shell, including lazy-loaded products, without changing its navigation handlers. */
 export function useProductNavigation() {
   const { t } = useTranslation()
-  return { navigation: PRODUCT_NAVIGATION.map(item => ({ ...item, label: t(item.labelKey) })), t }
+  return { navigation: activeProductNavigation().map(item => ({ ...item, label: t(item.labelKey) })), t }
 }

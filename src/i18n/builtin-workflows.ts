@@ -7,10 +7,19 @@ import { assertWorkflowTranslation, parseWorkflowResource, type WorkflowTranslat
 import manifest from '../lib/ai/builtin-workflow-identities.json'
 import catalog from './workflows/catalog.json'
 
-const loaders = {
-  en: () => import('./workflows/en.json'), fr: () => import('./workflows/fr.json'),
-  de: () => import('./workflows/de.json'), it: () => import('./workflows/it.json'), es: () => import('./workflows/es.json'),
-}
+const unavailableWorkflowLocale = (): Promise<never> => Promise.reject(new Error('I18N_LOCALE_NOT_AVAILABLE'))
+const loaders = typeof __STORYFORGE_NIMI_MODE__ !== 'undefined' && __STORYFORGE_NIMI_MODE__
+  ? {
+      en: () => import('./workflows/en.json'),
+      fr: unavailableWorkflowLocale,
+      de: unavailableWorkflowLocale,
+      it: unavailableWorkflowLocale,
+      es: unavailableWorkflowLocale,
+    }
+  : {
+      en: () => import('./workflows/en.json'), fr: () => import('./workflows/fr.json'),
+      de: () => import('./workflows/de.json'), it: () => import('./workflows/it.json'), es: () => import('./workflows/es.json'),
+    }
 interface Source { seed: WorkflowSeed; hash: string; signature: string }
 
 export class WorkflowTranslationError extends LocalizedMessageError {

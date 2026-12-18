@@ -1,0 +1,84 @@
+schema_version: 2
+app_id: storyforge.novel
+profile: standalone
+manifest_role: submitted-input
+carriers:
+  - managed-web
+  - web
+public_slug: storyforge
+routing_mode: spa
+surface_tone: auto
+access_mode: guest-preview
+locales:
+  en:
+    display_name: StoryForge Novel
+    summary: Local-first long-form & short-form novel studio with TipTap rich editing, spoiler-safe information boundaries, impact analysis, and Nimi-mediated AI & storage.
+  zh:
+    display_name: StoryForge 故事熔炉（小说工作台）
+    summary: 专注长短篇小说创作的本地优先工作台，支持 TipTap 富文本与实体引用、信息边界防剧透检查、改稿影响分析以及 Nimi 托管模型与书库。
+app_access:
+  - runtime.consume
+ai_slots:
+  - slot_id: writing
+    capability_contract: text.generate
+    label: Prose Writing
+    description: Chapter drafting, continuation, polishing, expansion, and durable selection edits.
+    required: true
+    allowed_routes:
+      - local
+      - external
+      - cloud
+  - slot_id: planning
+    capability_contract: text.generate
+    label: Story Planning & Worldbuilding
+    description: Outlines, story arcs, character sheets, worldview planning, and chapter planning.
+    required: true
+    allowed_routes:
+      - local
+      - external
+      - cloud
+  - slot_id: review
+    capability_contract: text.generate
+    label: Consistency Review & Extraction
+    description: Chapter organization, temporal fact extraction, consistency audit, and impact review.
+    required: true
+    allowed_routes:
+      - local
+      - external
+      - cloud
+  - slot_id: embedding
+    capability_contract: text.embed
+    label: Semantic Retrieval Embedding
+    description: Optional semantic chunk embedding for chapter retrieval (gracefully falls back to keyword retrieval when unset).
+    required: false
+    allowed_routes:
+      - local
+      - external
+      - cloud
+remote_access:
+  mode: direct
+storage_policy:
+  kind: nimi-mediated-default
+metadata:
+  icon: public/icon-512.png
+  homepage_url: https://github.com/yuanbw2025/storyforge
+  support_url: https://github.com/yuanbw2025/storyforge/issues
+build:
+  output_dir: dist/renderer
+  build_command: pnpm run build:nimi
+  test_command: pnpm run test:nimi
+  targets:
+    desktop-universal:
+      build_command: pnpm run build:nimi
+      payload_path: dist/renderer
+      runtime_entry: payload/index.html
+    web:
+      build_command: pnpm run build:nimi:web
+      payload_path: dist-web
+      runtime_entry: payload/index.html
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:5175
+  web:
+    command: pnpm run dev:web
+    local_port: 4512

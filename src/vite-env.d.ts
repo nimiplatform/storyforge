@@ -1,6 +1,20 @@
 /// <reference types="vite/client" />
 
-declare const __STORYFORGE_BUILD_SHA__: string
+import type { NimiModelPillIntrinsicProps, NimiShellIntrinsicProps } from '@nimiplatform/app-shell'
+
+declare global {
+  const __STORYFORGE_BUILD_SHA__: string
+  const __STORYFORGE_NIMI_MODE__: boolean | undefined
+}
+
+declare module 'react' {
+  namespace JSX {
+    interface IntrinsicElements {
+      'nimi-shell': NimiShellIntrinsicProps
+      'nimi-model-pill': NimiModelPillIntrinsicProps
+    }
+  }
+}
 
 interface ImportMetaEnv {
   readonly VITE_STORYFORGE_ACCOUNTS_URL?: string

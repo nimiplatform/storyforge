@@ -51,6 +51,9 @@ import { chapterOrganizationRequestOptionsV1, CHAPTER_ORGANIZATION_MODEL_PROMPT_
 import { recordAgentRunArtifactV1 } from '../../lib/memory/artifact-store'
 import { saveChapterOrganizationSelectionV1 } from '../../lib/agent/chapter-organization-selection'
 import { isAIConfigReady } from '../../lib/ai/config-readiness'
+import { isNimiMode } from '../../lib/nimi/mode'
+import { isNimiConnectionRequiredError } from '../../lib/nimi/ai-slots'
+import { requireNimiRuntimeForAI } from '../../lib/nimi/ai-bridge'
 import { db } from '../../lib/db/schema'
 import { useActiveWork } from '../../hooks/useActiveWork'
 import { LongformMarkdownSessionV1, buildLongformMarkdownIdentityV1, longformMarkdownMountKeyV1, type LongformMarkdownEditorModeV1 } from '../../lib/editor/longform-markdown-session'
@@ -1741,7 +1744,10 @@ export default function ChapterEditor({ project, outlineNodeId }: Props) {
       const result = await runProseLengthTaskV2({ scope, runId, ai, signal: own.controller.signal,
         onProgress: progress => { if (matchesProseView(scope, own.chapterId)) setProseTaskProgress({ ...progress, scope }) } })
       await displayProseTaskResult(scope, result)
-    } catch (error) { setProseGenerationError({ cause: new EditorUiNoticeErrorV1(error instanceof Error ? editorFailureNoticeV1(error) : editorNoticeV1('ChapterEditor_db59f711')) }) }
+    } catch (error) {
+      if (isNimiConnectionRequiredError(error)) return
+      setProseGenerationError({ cause: new EditorUiNoticeErrorV1(error instanceof Error ? editorFailureNoticeV1(error) : editorNoticeV1('ChapterEditor_db59f711')) })
+    }
     finally { ai.setOperation(stored.root.operation); if (proseTaskRef.current === own) { proseTaskRef.current = null; setProseTaskBusy(false) } }
   }
   const endStoredProseTask = async () => {
@@ -1787,6 +1793,7 @@ export default function ChapterEditor({ project, outlineNodeId }: Props) {
       informationBoundary,
       contentRevision, generationOverrides, lengthPlan, instructionLanguage,
     }).catch(error => {
+      if (isNimiConnectionRequiredError(error)) return
       console.error(editorUiTextV1('en', 'ChapterEditor_85f9d3c9'), error)
       setProseGenerationError({ cause: error })
     })
@@ -1895,6 +1902,7 @@ export default function ChapterEditor({ project, outlineNodeId }: Props) {
         contentRevision, promptRequest.modelOverride, lengthPlan, instructionLanguage,
       )
     } catch (error) {
+      if (isNimiConnectionRequiredError(error)) return
       setProseGenerationError({ cause: error })
     }
   }
@@ -1959,6 +1967,7 @@ export default function ChapterEditor({ project, outlineNodeId }: Props) {
         contentRevision, promptRequest.modelOverride, lengthPlan, instructionLanguage,
       )
     } catch (error) {
+      if (isNimiConnectionRequiredError(error)) return
       setProseGenerationError({ cause: error })
     }
   }
@@ -2065,6 +2074,14 @@ export default function ChapterEditor({ project, outlineNodeId }: Props) {
       if (!persisted) return null
       await control?.beforeModelDispatch(effectiveConfig, persisted.html)
       signal.throwIfAborted()
+      if (isNimiMode()) {
+        try {
+          await requireNimiRuntimeForAI('review', 'chapter.organize', { signal })
+        } catch (error) {
+          if (isNimiConnectionRequiredError(error)) return null
+          throw error
+        }
+      }
       const organizationInstructions = await captureChapterOrganizationInstructionsV1(ownedRequestLocale)
       durableSnapshot = await createChapterOrganizationDurableRunV1({
         scope: workspaceScope,
@@ -3348,6 +3365,12 @@ export default function ChapterEditor({ project, outlineNodeId }: Props) {
         </label>
       </div>}
       {/* AI 工具栏 */}
+      {compareSourceHtml == null && isNimiMode() && (
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted" data-testid="nimi-editor-model-bar">
+          <span>{lang.startsWith('zh') ? '当前写作模型（Nimi 托管）' : 'Active writing model (Nimi)'}</span>
+          <nimi-model-pill slot-id="writing" />
+        </div>
+      )}
       {compareSourceHtml == null && (
         <ChapterEditorToolbar
           chapterTitle={outlineNode?.title}
@@ -3694,6 +3717,13 @@ export default function ChapterEditor({ project, outlineNodeId }: Props) {
             </>}
           </p>}
           {proseCandidate?.lengthObservation?.message && <p role="status" className="mb-2 rounded border border-warning/30 bg-warning/5 p-3 text-xs text-text-secondary">{editorUiTextV1(getLang(), 'ChapterEditor_d81107fd')}{proseCandidate.lengthObservation.message}</p>}
+          {isNimiMode() && !ai.isStreaming && ai.output && ai.completion !== null && ai.completion !== 'complete' && (
+            <div role="status" data-testid="nimi-incomplete-stream-notice" className="mb-2 rounded border border-warning/40 bg-warning/10 p-2.5 text-xs text-text-secondary">
+              {lang.startsWith('zh')
+                ? `本次 AI 输出未完整结束（终态：${ai.completion}）。已保留上方片段供查阅或手动复制，未自动写入正式正文。`
+                : `AI output did not reach a complete terminal state (${ai.completion}). The partial fragment is kept above for inspection only and cannot be applied directly as finished prose.`}
+            </div>
+          )}
           <AIStreamOutput key={proseCandidate?.durable.runId ?? 'active-prose-output'} output={ai.output} isStreaming={ai.isStreaming} error={ai.error} tokenUsage={ai.tokenUsage}
             editable={!!proseCandidate && !proseCandidate.semanticReview}
             onSaveDraft={proseCandidate && !proseCandidate.semanticReview ? handleSaveProseCandidateDraft : undefined}
@@ -3701,6 +3731,7 @@ export default function ChapterEditor({ project, outlineNodeId }: Props) {
             isFinalizing={proseTaskBusy && !ai.isStreaming}
             onAccept={proseTaskBusy || proseTaskRecord || proseCandidate?.taskLengthV2?.disposition === 'needs-attention'
               || ai.operation?.startsWith('prose-task.') || ((ai.operation === 'generate' || ai.operation === 'continue') && !proseCandidate)
+              || (isNimiMode() && !ai.isStreaming && ai.completion !== null && ai.completion !== 'complete')
               ? undefined : handleAcceptAI}
             onDismiss={() => { void handleDismissAI() }}
             onRetry={proseTaskRecord || proseTaskBusy ? undefined : () => {

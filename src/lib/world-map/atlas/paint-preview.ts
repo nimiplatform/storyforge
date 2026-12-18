@@ -137,14 +137,16 @@ export async function generateAtlasPaintPreview(input: {
   const style = input.style ?? 'painted', symbols = input.symbols ?? 'watercolor', seed = input.seed
   if (!['sketch', 'illustrated', 'painted'].includes(style) || !['watercolor', 'ink'].includes(symbols)) throw new SfProjectCopyError("/source_72ca1a07b32cedacb35a3c36", '地图绘画风格无效。')
   const gemini = input.protocol === 'gemini-interactions'
-  const binding = gemini ? { provider: 'gemini' as const, baseUrl: config.baseUrl, apiKey: config.apiKey, model: input.imageModel.trim() }
-    : referenceImageBindingFromAIConfigV1(config, input.imageModel)
+  const geminiBinding = gemini
+    ? { baseUrl: config.baseUrl, apiKey: config.apiKey, model: input.imageModel.trim() }
+    : null
+  const nonGeminiBinding = gemini ? null : referenceImageBindingFromAIConfigV1(config, input.imageModel)
   const locale = input.locale
   if (locale) await prepareProjectCopyLocale(locale)
   const prompt = atlasPaintPromptTextV1(style, locale)
   if (!prompt) throw new SfProjectCopyError("/source_72ca1a07b32cedacb35a3c36", '地图绘画风格无效。')
   const geometryHash = await atlasTerrainHash(geometry, seed)
-  const frame = atlasPaintFrame(geometry.width, geometry.height, binding.provider === 'openai-compatible' ? 'openai-edit' : 'native')
+  const frame = atlasPaintFrame(geometry.width, geometry.height, nonGeminiBinding?.provider === 'openai-compatible' ? 'openai-edit' : 'native')
   const reference = await frameAtlasPaintReference(input.reference, frame)
   input.signal?.throwIfAborted()
   const entry = await freezeFormalAIEntryBindingV1('world.map.paint-preview')
@@ -154,17 +156,15 @@ export async function generateAtlasPaintPreview(input: {
       if (input.assertBeforeDispatch) await input.assertBeforeDispatch()
       input.signal?.throwIfAborted()
       const transport = { signal: input.signal, onRequestStart: input.onRequestStart }
-      if (binding.provider === 'gemini'
-      ) {
-        return requestGeminiReferenceImageV1({ binding, prompt, reference, ratio: frame.ratio, ...transport })
+      if (geminiBinding) {
+        return requestGeminiReferenceImageV1({ binding: geminiBinding, prompt, reference, ratio: frame.ratio, ...transport })
       }
-      if (binding.provider === 'agnes'
-      ) {
-        return requestAgnesReferenceImageV1({ binding, prompt: formatProjectCopyText(locale, '/source_4e00ff90e491d128efb1d1c3', `${prompt
+      if (nonGeminiBinding!.provider === 'agnes') {
+        return requestAgnesReferenceImageV1({ binding: nonGeminiBinding!, prompt: formatProjectCopyText(locale, '/source_4e00ff90e491d128efb1d1c3', `${prompt
         } Preserve the entire reference frame, including narrow sea padding at the edges. Do not crop or zoom.`, {p0: prompt}),
         reference, ratio: frame.ratio, ...transport })
       }
-      return requestOpenAICompatibleImageEditV1({ binding, prompt,
+      return requestOpenAICompatibleImageEditV1({ binding: nonGeminiBinding!, prompt,
         reference, width: frame.width, height: frame.height, ...transport })},
     { category: 'geography.world-map-paint' }, input.signal)
   input.signal?.throwIfAborted()
@@ -172,5 +172,5 @@ export async function generateAtlasPaintPreview(input: {
   input.signal?.throwIfAborted()
   const checked = await prepareAtlasPaintPreview(normalized, geometryHash, geometry)
   return { ...checked, version: 2, style, symbols, rendering: 'masked-v2',
-    source: { provider: binding.provider, model: binding.model, createdAt: Date.now(), promptRevision: ATLAS_PAINT_REVISION } }
+    source: { provider: gemini ? 'gemini-interactions' : nonGeminiBinding!.provider, model: geminiBinding ? geminiBinding.model : nonGeminiBinding!.model, createdAt: Date.now(), promptRevision: ATLAS_PAINT_REVISION } }
 }

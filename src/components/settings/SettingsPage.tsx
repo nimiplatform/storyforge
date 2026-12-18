@@ -1,22 +1,24 @@
-import { ClientAccountPanel } from '../account/ClientAccountGate'
-import { StoryForgeMcpSettings } from './StoryForgeMcp'
 import { lazy, Suspense } from 'react'
 import { BookOpen } from 'lucide-react'
-import { useLocation, useNavigate } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import AIConfigPanel from './AIConfigPanel'
-import ClientUpdatePanel from './ClientUpdatePanel'
-import { ClientLegalDocuments } from './ClientAgreement'
 import ProjectStorageWorkspacePanel from './ProjectStorageWorkspacePanel'
-import FailureFeedbackPanel from '../shared/FailureFeedbackPanel'
 import LanguageSelector from './LanguageSelector'
 import { useTranslation } from '../../i18n'
+import { isNimiMode } from '../../lib/nimi/mode'
 import type { Project } from '../../lib/types'
 import {
   parseTextOpenWorldSettingsReturnV1,
   type TextOpenWorldSettingsReturnV1,
 } from '../../lib/open-world/creator-settings-navigation'
 
-const HarnessEvalPanel = import.meta.env.DEV
+const ClientAccountPanel = typeof __STORYFORGE_NIMI_MODE__ !== 'undefined' && __STORYFORGE_NIMI_MODE__ ? null : lazy(() => import('../account/ClientAccountGate').then(m => ({ default: m.ClientAccountPanel })))
+const StoryForgeMcpSettings = typeof __STORYFORGE_NIMI_MODE__ !== 'undefined' && __STORYFORGE_NIMI_MODE__ ? null : lazy(() => import('./StoryForgeMcp').then(m => ({ default: m.StoryForgeMcpSettings })))
+const ClientUpdatePanel = typeof __STORYFORGE_NIMI_MODE__ !== 'undefined' && __STORYFORGE_NIMI_MODE__ ? null : lazy(() => import('./ClientUpdatePanel'))
+const ClientLegalDocuments = typeof __STORYFORGE_NIMI_MODE__ !== 'undefined' && __STORYFORGE_NIMI_MODE__ ? null : lazy(() => import('./ClientAgreement').then(m => ({ default: m.ClientLegalDocuments })))
+const FailureFeedbackPanel = typeof __STORYFORGE_NIMI_MODE__ !== 'undefined' && __STORYFORGE_NIMI_MODE__ ? null : lazy(() => import('../shared/FailureFeedbackPanel'))
+
+const HarnessEvalPanel = import.meta.env.DEV && !(typeof __STORYFORGE_NIMI_MODE__ !== 'undefined' && __STORYFORGE_NIMI_MODE__)
   ? lazy(() => import('./HarnessEvalPanel'))
   : null
 
@@ -42,24 +44,33 @@ export default function SettingsPage({
   onReturnToTextOpenWorldCreator,
 }: Props) {
   const { t } = useTranslation()
+  const nimiMode = isNimiMode()
   return (
     <div className="h-full overflow-auto p-6">
       <LanguageSelector />
-      {textOpenWorldCreatorReturn && onReturnToTextOpenWorldCreator && <button
+      {!nimiMode && textOpenWorldCreatorReturn && onReturnToTextOpenWorldCreator && <button
         type="button"
         className="lf-action mb-4"
         aria-label={t('settings.returnOpenWorld')}
         onClick={() => onReturnToTextOpenWorldCreator(textOpenWorldCreatorReturn)}
       >{t('settings.returnOpenWorld')}</button>}
-      <ClientAccountPanel />
-      <StoryForgeMcpSettings project={project} />
-      <ClientUpdatePanel />
-      <AIConfigPanel showDeveloperTools={import.meta.env.DEV && showDeveloperTools} />
+      {!nimiMode && (
+        <Suspense fallback={null}>
+          {ClientAccountPanel && <ClientAccountPanel />}
+          {StoryForgeMcpSettings && <StoryForgeMcpSettings project={project} />}
+          {ClientUpdatePanel && <ClientUpdatePanel />}
+        </Suspense>
+      )}
+      <AIConfigPanel showDeveloperTools={!nimiMode && import.meta.env.DEV && showDeveloperTools} />
       <div className="mt-6">
         <ProjectStorageWorkspacePanel project={project} onOpenDataManagement={onOpenDataManagement} />
       </div>
-      <FailureFeedbackPanel />
-      {import.meta.env.DEV && showDeveloperTools && HarnessEvalPanel && (
+      {!nimiMode && FailureFeedbackPanel && (
+        <Suspense fallback={null}>
+          <FailureFeedbackPanel />
+        </Suspense>
+      )}
+      {!nimiMode && import.meta.env.DEV && showDeveloperTools && HarnessEvalPanel && (
         <Suspense fallback={null}>
           <HarnessEvalPanel />
         </Suspense>
@@ -73,16 +84,30 @@ export default function SettingsPage({
             <p className="text-sm text-text-secondary">{t('settings.examples')}</p>
             <p className="text-xs text-text-muted">{t('settings.examplesDescription')}</p>
           </div>
-          <a
-            href={`${import.meta.env.BASE_URL}home/examples`}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-bg-elevated text-text-secondary rounded-lg hover:bg-bg-hover disabled:opacity-50 transition-colors"
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            {t('settings.browseExamples')}
-          </a>
+          {nimiMode ? (
+            <Link
+              to="/home/examples"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-bg-elevated text-text-secondary rounded-lg hover:bg-bg-hover disabled:opacity-50 transition-colors"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              {t('settings.browseExamples')}
+            </Link>
+          ) : (
+            <a
+              href={`${import.meta.env.BASE_URL}home/examples`}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-bg-elevated text-text-secondary rounded-lg hover:bg-bg-hover disabled:opacity-50 transition-colors"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              {t('settings.browseExamples')}
+            </a>
+          )}
         </div>
       </div>
-      <ClientLegalDocuments />
+      {!nimiMode && ClientLegalDocuments && (
+        <Suspense fallback={null}>
+          <ClientLegalDocuments />
+        </Suspense>
+      )}
     </div>
   )
 }

@@ -3,29 +3,40 @@ import { Link, useNavigate } from 'react-router'
 import { getLang, useTranslation } from '../../i18n'
 import { exampleTranslatorV1, exampleFailureTextV1, type ExampleMessageKey } from '../../i18n/examples'
 import { shortNovelTranslatorV1 } from '../../i18n/short-novel'
+import { isNimiMode } from '../../lib/nimi/mode'
 import originals from './originals.json'
 import './examples.css'
 
 const Stories = lazy(() => import('../short-novel/ShortNovelShowcase'))
-const Scripts = lazy(() => import('../screenplay/ScreenplayShowcase'))
-const Comics = lazy(() => import('../comic/ComicShowcase'))
-const Motion = lazy(() => import('../motion-drama/MotionDramaShowcase'))
-const Town = lazy(() => import('../community/CommunityPrototypeGallery'))
-const Ttrpg = lazy(() => import('../../pages/TtrpgCommunityPage'))
 const Sources = lazy(() => import('./SourceExamples'))
+const Scripts = typeof __STORYFORGE_NIMI_MODE__ !== 'undefined' && __STORYFORGE_NIMI_MODE__ ? null : lazy(() => import('../screenplay/ScreenplayShowcase'))
+const Comics = typeof __STORYFORGE_NIMI_MODE__ !== 'undefined' && __STORYFORGE_NIMI_MODE__ ? null : lazy(() => import('../comic/ComicShowcase'))
+const Motion = typeof __STORYFORGE_NIMI_MODE__ !== 'undefined' && __STORYFORGE_NIMI_MODE__ ? null : lazy(() => import('../motion-drama/MotionDramaShowcase'))
+const Town = typeof __STORYFORGE_NIMI_MODE__ !== 'undefined' && __STORYFORGE_NIMI_MODE__ ? null : lazy(() => import('../community/CommunityPrototypeGallery'))
+const Ttrpg = typeof __STORYFORGE_NIMI_MODE__ !== 'undefined' && __STORYFORGE_NIMI_MODE__ ? null : lazy(() => import('../../pages/TtrpgCommunityPage'))
+
 export type ExampleKind = 'long' | 'short' | 'script' | 'comic' | 'motion' | 'avg' | 'ttrpg' | 'town'
-const CATEGORY_KEYS: [ExampleKind, ExampleMessageKey, ExampleMessageKey][] = [
+const ALL_CATEGORY_KEYS: [ExampleKind, ExampleMessageKey, ExampleMessageKey][] = [
   ['short', 'shortTitle', 'shortHelp'], ['script', 'scriptTitle', 'scriptHelp'],
   ['comic', 'comicTitle', 'comicHelp'], ['motion', 'motionTitle', 'motionHelp'],
   ['avg', 'avgCategory', 'avgHelp'], ['ttrpg', 'ttrpgTitle', 'ttrpgHelp'],
   ['town', 'townTitle', 'townHelp'], ['long', 'longTitle', 'longHelp'],
 ]
+const NOVEL_CATEGORY_KEYS: [ExampleKind, ExampleMessageKey, ExampleMessageKey][] = [
+  ['short', 'shortTitle', 'shortHelp'],
+  ['long', 'longTitle', 'longHelp'],
+]
+
+function activeCategoryKeys() {
+  return isNimiMode() ? NOVEL_CATEGORY_KEYS : ALL_CATEGORY_KEYS
+}
 
 export function ExampleShelf() {
   const { lang } = useTranslation(), t = exampleTranslatorV1(lang)
+  const categories = activeCategoryKeys()
   return <section className="lf-paper example-shelf" aria-label={t('shelfAria')}>
     <div className="example-heading"><div><small>{t('collection')}</small><h3>{t('shelfTitle')}</h3><p>{t('shelfDescription')}</p></div><Link className="lf-action" to="/home/examples">{t('browse')}</Link></div>
-    <div className="example-grid">{CATEGORY_KEYS.map(([id, title, description]) => <Link className="example-tile" key={id} to={`/home/examples?type=${id}`}><small>{t('builtIn')}</small><h4>{t(title)}{id !== 'long' && ` · ${originals.titles[id]}`}</h4><p>{t(description)}</p><span>{t('open')}</span></Link>)}</div>
+    <div className="example-grid">{categories.map(([id, title, description]) => <Link className="example-tile" key={id} to={`/home/examples?type=${id}`}><small>{t('builtIn')}</small><h4>{t(title)}{id !== 'long' && ` · ${originals.titles[id]}`}</h4><p>{t(description)}</p><span>{t('open')}</span></Link>)}</div>
   </section>
 }
 
@@ -35,6 +46,9 @@ export default function ExampleLibrary({ kind = 'short', showNavigation = false 
   const [copying, setCopying] = useState(false)
   const [error, setError] = useState<unknown>('')
   const errorText = exampleFailureTextV1(lang, error)
+  const nimiMode = isNimiMode()
+  const categories = activeCategoryKeys()
+  const effectiveKind: ExampleKind = nimiMode && kind !== 'long' && kind !== 'short' ? 'short' : kind
   const copyStory = async (story: { title: string; source: string; promise: string }) => {
     if (copying) return
     const locale = getLang(), copyText = shortNovelTranslatorV1(locale)
@@ -52,10 +66,17 @@ export default function ExampleLibrary({ kind = 'short', showNavigation = false 
   }
   return <section className="example-library" aria-label={t('aria')}>
     <header className="example-heading"><div>{!showNavigation && <h3>{t('works')}</h3>}<p>{t('help')}</p></div></header>
-    {showNavigation && <nav className="example-tabs" aria-label={t('categories')}>{CATEGORY_KEYS.map(([id, title]) => <Link key={id} aria-current={kind === id ? 'page' : undefined} to={`/home/examples?type=${id}`}>{t(title).split(' · ')[0]}</Link>)}</nav>}
+    {showNavigation && <nav className="example-tabs" aria-label={t('categories')}>{categories.map(([id, title]) => <Link key={id} aria-current={effectiveKind === id ? 'page' : undefined} to={`/home/examples?type=${id}`}>{t(title).split(' · ')[0]}</Link>)}</nav>}
     {errorText && <p role="alert">{errorText}</p>}
     <Suspense fallback={<p role="status">{t('loading')}</p>}>
-      {kind === 'long' ? <Sources /> : kind === 'short' ? <Stories copyError={errorText} copying={copying} onCopy={story => void copyStory(story)} /> : kind === 'script' ? <Scripts /> : kind === 'comic' ? <Comics /> : kind === 'motion' ? <><p>{t('motionNotice')}</p><Motion /></> : kind === 'town' ? <Town productType="ai-town" onImported={release => navigate(`/town/play?project=${release.projectId}&work=${release.workId}`)} /> : kind === 'ttrpg' ? <Ttrpg embedded /> : <article className="lf-paper example-game"><img src={`${import.meta.env.BASE_URL}demo-assets/mist-harbor/mist-bg-harbor.webp`} alt="" /><div><small>{originals.avg.badge}</small><h3>{originals.titles.avg}</h3><p>{originals.avg.description}</p><Link className="lf-action lf-action-primary" to="/play/mist-harbor">{originals.avg.start}</Link></div></article>}
+      {effectiveKind === 'long' ? <Sources />
+        : effectiveKind === 'short' ? <Stories copyError={errorText} copying={copying} onCopy={story => void copyStory(story)} />
+        : effectiveKind === 'script' && Scripts ? <Scripts />
+        : effectiveKind === 'comic' && Comics ? <Comics />
+        : effectiveKind === 'motion' && Motion ? <><p>{t('motionNotice')}</p><Motion /></>
+        : effectiveKind === 'town' && Town ? <Town productType="ai-town" onImported={release => navigate(`/town/play?project=${release.projectId}&work=${release.workId}`)} />
+        : effectiveKind === 'ttrpg' && Ttrpg ? <Ttrpg embedded />
+        : <Stories copyError={errorText} copying={copying} onCopy={story => void copyStory(story)} />}
     </Suspense>
   </section>
 }

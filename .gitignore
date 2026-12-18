@@ -1,5 +1,7 @@
 node_modules
 dist/
+dist-web/
+.nimi/local/
 .vite-e2e-cache/
 dist-android/
 *.jks
@@ -46,6 +48,9 @@ dist-client-verification/
 
 # Frozen E2E Vite optimizer cache
 /.vite-e2e-cache/
+.vite/
+.nimi/local/
+dist-web/
 
 # Local Python inference/test bytecode
 __pycache__/

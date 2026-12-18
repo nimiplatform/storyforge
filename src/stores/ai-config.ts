@@ -52,21 +52,21 @@ export const MODEL_CONNECTION_PROBE_PROMPTS = {
 } as const
 
 const DEFAULT_CONFIG: AIConfig = {
-  provider: 'deepseek',
+  provider: 'custom',
   apiKey: '',
-  model: 'deepseek-v4-flash',
-  baseUrl: 'https://api.deepseek.com/v1',
+  model: '',
+  baseUrl: '',
   temperature: 0.7,
   maxTokens: 0,
 }
 
-/** NS-5 默认：关闭；隐私首选本地 Ollama + bge-m3（手稿不出本机）。 */
+/** NS-5 默认：关闭；在 Nimi 模式下由 Nimi Center `embedding` slot 托管。 */
 const DEFAULT_EMBEDDING: EmbeddingConfig = {
   enabled: false,
-  provider: 'ollama',
+  provider: 'custom',
   apiKey: '',
-  baseUrl: 'http://localhost:11434/v1',
-  model: 'bge-m3',
+  baseUrl: '',
+  model: '',
 }
 
 /** embedding 配置加载：key 复用与聊天 key 相同的「记住」开关（不记住→sessionStorage）。 */
@@ -578,7 +578,7 @@ export const useAIConfigStore = create<AIConfigStore>((set, get) => ({
     const { config } = get()
     if (config.provider === 'codex') {
       const startedAt = Date.now()
-      const log = createLog({ type: 'test', provider: 'codex', model: config.model, url: config.baseUrl, status: 'pending' })
+      const log = createLog({ type: 'test', provider: config.provider, model: config.model, url: config.baseUrl, status: 'pending' })
       try {
         let text = ''
         const timeout = AbortSignal.timeout(120_000)
