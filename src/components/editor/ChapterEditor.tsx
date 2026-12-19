@@ -3365,12 +3365,6 @@ export default function ChapterEditor({ project, outlineNodeId }: Props) {
         </label>
       </div>}
       {/* AI 工具栏 */}
-      {compareSourceHtml == null && isNimiMode() && (
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted" data-testid="nimi-editor-model-bar">
-          <span>{lang.startsWith('zh') ? '当前写作模型（Nimi 托管）' : 'Active writing model (Nimi)'}</span>
-          <nimi-model-pill slot-id="writing" />
-        </div>
-      )}
       {compareSourceHtml == null && (
         <ChapterEditorToolbar
           chapterTitle={outlineNode?.title}
