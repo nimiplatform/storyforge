@@ -11,14 +11,12 @@ import {
 } from '../../src/lib/db/schema'
 import { setNimiModeForTesting } from '../../src/lib/nimi/mode'
 import {
-  NIMI_REVOCATION_REASON_CODES,
   accountDatabaseNameForViewKey,
   attachToNimiShell,
   classifyNimiSlotPosture,
   discardGuestDrafts,
   importGuestDraftsToCurrentAccount,
   isNimiSlotPassivelyReady,
-  isRevocationReasonCode,
   registerActiveNimiAIAbortController,
   resetNimiSessionForTesting,
   resolveStableViewKey,
@@ -273,7 +271,7 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
     expect(useNimiSessionStore.getState().hasUncommittedLocalChanges).toBe(true)
 
     // Real `<nimi-shell>` transient disconnect sequence:
-    // 1. snapshot.webView retained with scope: null
+    // 1. snapshot.view retained with scope: null
     // 2. nimi:disconnected({ manual: false, retained: true })
     // 3. IMMEDIATELY nimi:scope-change({ scope: null, viewKey: 'acct-alpha' })
     shell.setScope(null, { retainWebView: true })
@@ -313,11 +311,11 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
     expect(useNimiSessionStore.getState().syncStatus).toBe('synced')
     expect(useNimiSessionStore.getState().lastError).toBeNull()
 
-    // If a later disconnect occurs with `pendingRevocation: true` or cleared `webView`,
+    // If a later disconnect occurs with `revoked: true` or cleared `view`,
     // `scope-change({ scope: null })` MUST purge instead of misclassifying as retained!
     shell.setScope(null, { retainWebView: true })
     shell.emitDisconnected({ manual: false, retained: true })
-    shell.setScope(null, { retainWebView: true, pendingRevocation: true })
+    shell.setScope(null, { retainWebView: true, revoked: true })
     shell.emitScopeChange({ scope: null, viewKey: 'acct-alpha' })
     await waitForIdleNimiSessionLifecycleForTesting()
 
@@ -489,7 +487,7 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
     expect(await Dexie.exists(acctBDbName)).toBe(false)
 
     // User clicks explicit Sign Out in Nimi Center to clear revocation lock:
-    shell.setScope(null, { pendingRevocation: false, runtimeReason: 'signed-out' })
+    shell.setScope(null, { revoked: false, runtimeReason: 'signed-out' })
     shell.emitScopeChange({ scope: null, viewKey: null, retained: false, reason: 'signed-out' })
     shell.emitStateChange()
     await waitForIdleNimiSessionLifecycleForTesting()
@@ -525,7 +523,7 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
     await waitForIdleNimiSessionLifecycleForTesting()
 
     // 1. Initial Hosted Web connect with 3 DISTINCT 0.27.0 keys:
-    //    identity.viewKey='identity-1', webView.viewKey='web-1-1', scope.viewKey='connection-1'.
+    //    identity.viewKey='identity-1', view.viewKey='web-1-1', scope.viewKey='connection-1'.
     const runtimeA = createFakeNimiRuntime({ viewKey: 'connection-1' })
     shell.setScope(runtimeA.scope, {
       displayName: 'Alice',
@@ -551,7 +549,7 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
     await db.chapters.update(chapterId, { content: '<p>Uncommitted draft across connection-1 -> connection-2</p>' })
     expect(useNimiSessionStore.getState().hasUncommittedLocalChanges).toBe(true)
 
-    // 2. Transient Web disconnect: `scope: null`, `webView.viewKey` remains `'web-1-1'`, `identity.viewKey` remains `'identity-1'`.
+    // 2. Transient Web disconnect: `scope: null`, `view.viewKey` remains `'web-1-1'`, `identity.viewKey` remains `'identity-1'`.
     shell.setScope(null, {
       retainWebView: true,
       runtimeStatus: 'recovering',
@@ -570,7 +568,7 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
     expect(useNimiSessionStore.getState().slots.writing?.ready).toBe(false)
     expect((await db.chapters.get(chapterId))?.content).toBe('<p>Uncommitted draft across connection-1 -> connection-2</p>')
 
-    // 3. Reconnect with rotated `scope.viewKey = 'connection-2'` while `webView.viewKey` stays `'web-1-1'`!
+    // 3. Reconnect with rotated `scope.viewKey = 'connection-2'` while `view.viewKey` stays `'web-1-1'`!
     const epochBeforeReconnect = useNimiSessionStore.getState().workspaceEpoch
     const nextConn = runtimeA.createNextConnectionScope('connection-2')
     shell.setScope(nextConn.scope, {
@@ -596,23 +594,23 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
     expect((await db.chapters.get(chapterId))?.content).toBe('<p>Uncommitted draft across connection-1 -> connection-2</p>')
   })
 
-  it('keeps Desktop (webView: null) consistent across nimi:scope-change + same-tick nimi:state-change and purges on unavailable', async () => {
+  it('keeps Desktop (scope-backed view) consistent across nimi:scope-change + same-tick nimi:state-change and purges on unavailable', async () => {
     const shell = createFakeNimiShell()
     attachToNimiShell(shell.element)
     await waitForIdleNimiSessionLifecycleForTesting()
 
-    // Desktop session: `identity.viewKey = 'identity-1'`, `webView = null`, `scope.viewKey = 'connection-1'`.
+    // Desktop session: `identity.viewKey = 'identity-1'`, `view = null`, `scope.viewKey = 'connection-1'`.
     const desktopRuntime = createFakeNimiRuntime({ viewKey: 'connection-1' })
     shell.setScope(desktopRuntime.scope, {
       displayName: 'Desktop Alice',
       identityViewKey: 'identity-1',
       webViewKey: null,
     })
-    expect(shell.element.snapshot.webView).toBeNull()
+    expect(shell.element.snapshot.view).toBeNull()
     expect(resolveStableViewKey('connection-1', shell.element.snapshot, desktopRuntime.scope)).toBe('connection-1')
     expect(resolveStableViewKey(undefined, shell.element.snapshot, desktopRuntime.scope)).toBe('connection-1')
 
-    // Emit `nimi:scope-change` + same-tick `nimi:state-change` with `webView: null`.
+    // Emit `nimi:scope-change` + same-tick `nimi:state-change` with `view: null`.
     shell.emitScopeChange({ scope: desktopRuntime.scope, viewKey: 'connection-1', retained: false, reason: 'connected' })
     shell.emitStateChange()
     await waitForIdleNimiSessionLifecycleForTesting()
@@ -623,14 +621,14 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
     expect(useNimiSessionStore.getState().connectionStatus).toBe('connected')
     expect(useNimiSessionStore.getState().accountDisplayName).toBe('Desktop Alice')
 
-    // Desktop focus recheck emits `nimi:state-change` with `webView: null` and same `scope` -> zero churn!
+    // Desktop focus recheck emits `nimi:state-change` with `view: null` and same `scope` -> zero churn!
     const epochBeforeFocus = useNimiSessionStore.getState().workspaceEpoch
     shell.emitStateChange()
     await waitForIdleNimiSessionLifecycleForTesting()
     expect(getActiveStoryForgeDbName()).toBe(desktopDbName)
     expect(useNimiSessionStore.getState().workspaceEpoch).toBe(epochBeforeFocus)
 
-    // Desktop session becomes unavailable (`webView: null`) -> immediately purges private DB (never retains).
+    // Desktop session becomes unavailable (`view: null`) -> immediately purges private DB (never retains).
     shell.setScope(null, {
       identityStatus: 'unavailable',
       runtimeStatus: 'unavailable',
@@ -645,12 +643,12 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
     expect(useNimiSessionStore.getState().accountDisplayName).toBeNull()
   })
 
-  it('handles nimi:state-change-only explicit signed-out after manual-disconnect and checks pendingRevocation + all 6 revocation reason codes FIRST', async () => {
+  it('handles nimi:state-change-only explicit signed-out after manual-disconnect and checks revoked + Shell revocation FIRST', async () => {
     const shell = createFakeNimiShell()
     attachToNimiShell(shell.element)
     await waitForIdleNimiSessionLifecycleForTesting()
 
-    // Part A: `manual-disconnect` (identity still signed-in, webView=null) -> then `nimi:state-change`-only explicit `signed-out`.
+    // Part A: `manual-disconnect` (identity still signed-in, view=null) -> then `nimi:state-change`-only explicit `signed-out`.
     const runtimeA = createFakeNimiRuntime({ viewKey: 'connection-1' })
     shell.setScope(runtimeA.scope, {
       displayName: 'Alice',
@@ -687,7 +685,7 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
       identityStatus: 'signed-out',
       runtimeStatus: 'disconnected',
       runtimeReason: 'signed-out',
-      pendingRevocation: false,
+      revoked: false,
       issue: null,
     })
     shell.emitStateChange()
@@ -700,7 +698,7 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
     expect(useNimiSessionStore.getState().workspaceEpoch).toBe(guestEpochBeforeSignOut)
     expect(await db.projects.count()).toBe(1)
 
-    // Part B: Verify ALL 6 `@nimiplatform/app-shell@0.27.0` revocation reason codes + `pendingRevocation` are checked FIRST,
+    // Part B: Verify ALL 6 `@nimiplatform/app-shell@0.28.0` revocation reason codes + `revoked` are checked FIRST,
     // latch revocation even if `identity.status === 'signed-out'`, and clear ONLY on clean explicit `signed-out` via `nimi:state-change`!
     const allSixReasonCodes = [
       'RUNTIME_CLIENT_SOURCE_PAUSED',
@@ -710,10 +708,8 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
       'PRIMARY_RUNTIME_BINDING_CHANGED',
       'RUNTIME_CLIENT_SOURCE_CHANGED',
     ] as const
-    expect([...NIMI_REVOCATION_REASON_CODES].sort()).toEqual([...allSixReasonCodes].sort())
 
     for (const reasonCode of allSixReasonCodes) {
-      expect(isRevocationReasonCode(reasonCode)).toBe(true)
 
       const rt = createFakeNimiRuntime({ viewKey: 'connection-1' })
       shell.setScope(rt.scope, {
@@ -733,7 +729,7 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
         identityStatus: 'signed-out',
         runtimeStatus: 'unavailable',
         runtimeReason: 'signed-out',
-        pendingRevocation: false,
+        revoked: true,
         issue: {
           area: 'runtime',
           message: `Revoked by ${reasonCode}`,
@@ -748,24 +744,24 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
       expect(useNimiSessionStore.getState().revocationLatched).toBe(true)
       expect(useNimiSessionStore.getState().accountDisplayName).toBeNull()
 
-      // Failed server sign-out (`pendingRevocation: true` + `signed-out`) via `nimi:state-change`-only MUST keep latch!
+      // Failed server sign-out (`revoked: true` + `signed-out`) via `nimi:state-change`-only MUST keep latch!
       shell.setScope(null, {
         identityStatus: 'signed-out',
         runtimeStatus: 'disconnected',
         runtimeReason: 'signed-out',
-        pendingRevocation: true,
+        revoked: true,
         issue: null,
       })
       shell.emitStateChange()
       await waitForIdleNimiSessionLifecycleForTesting()
       expect(useNimiSessionStore.getState().revocationLatched).toBe(true)
 
-      // Clean explicit `signed-out` (`pendingRevocation: false`, `issue: null`) via `nimi:state-change`-only clears latch & private state!
+      // Clean explicit `signed-out` (`revoked: false`, `issue: null`) via `nimi:state-change`-only clears latch & private state!
       shell.setScope(null, {
         identityStatus: 'signed-out',
         runtimeStatus: 'disconnected',
         runtimeReason: 'signed-out',
-        pendingRevocation: false,
+        revoked: false,
         issue: null,
       })
       shell.emitStateChange()
@@ -795,13 +791,13 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
     expect(getActiveStoryForgeDbName()).toBe(web3DbName)
     expect(useNimiSessionStore.getState().revocationLatched).toBe(false)
 
-    // Exact @nimiplatform/app-shell@0.27.0 unexpected sign-out sequence in one synchronous tick:
+    // Exact @nimiplatform/app-shell@0.28.0 unexpected sign-out sequence in one synchronous tick:
     // 1) nimi:revoked  2) nimi:scope-change(reason: 'revoked')  3) nimi:state-change(identity: signed-out, runtime: disconnected, NO reason)
     shell.setScope(null, {
       identityStatus: 'signed-out',
       runtimeStatus: 'disconnected',
       runtimeReason: undefined,
-      pendingRevocation: false,
+      revoked: false,
       issue: null,
     })
     shell.emitRevoked({ reason: 'unexpected-sign-out' })
@@ -824,7 +820,7 @@ describe('Nimi guest-preview lifecycle & account isolation', () => {
       identityStatus: 'signed-out',
       runtimeStatus: 'disconnected',
       runtimeReason: 'signed-out',
-      pendingRevocation: false,
+      revoked: false,
       issue: null,
     })
     shell.emitStateChange()

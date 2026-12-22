@@ -434,7 +434,7 @@ export function createFakeNimiRuntime(options: FakeRuntimeOptions = {}): FakeRun
 export interface FakeNimiShellSetScopeOptions {
   readonly retainWebView?: boolean
   readonly displayName?: string | null
-  readonly pendingRevocation?: boolean
+  readonly revoked?: boolean
   readonly runtimeStatus?: 'disconnected' | 'unavailable' | 'recovering'
   readonly runtimeReason?: 'manual-disconnect' | 'signed-out'
   readonly identityStatus?: 'signed-out' | 'unavailable' | 'checking'
@@ -461,7 +461,7 @@ export interface FakeNimiShellHandle {
     reason?: NimiScopeChangeReason
   }) => void
   emitStateChange: (snapshotOverride?: NimiAppSessionSnapshot) => void
-  emitRevoked: (reasonCode?: string, opts?: { keepSignedIn?: boolean; pendingRevocation?: boolean }) => void
+  emitRevoked: (reasonCode?: string, opts?: { keepSignedIn?: boolean; revoked?: boolean }) => void
 }
 
 export function createFakeNimiShell(initialSlots: NimiShellSlotState[] = []): FakeNimiShellHandle {
@@ -473,12 +473,14 @@ export function createFakeNimiShell(initialSlots: NimiShellSlotState[] = []): Fa
   let currentIdentityViewKey: string | null = null
   let currentIdentityStatus: 'signed-in' | 'signed-out' | 'unavailable' | 'checking' = 'signed-out'
   let displayName: string | null = null
-  let pendingRevocation = false
+  let revoked = false
   let currentIssue: NimiAppSessionIssue | null = null
   let runtimeStatus: 'disconnected' | 'unavailable' | 'recovering' = 'disconnected'
   let runtimeReason: 'manual-disconnect' | 'signed-out' | undefined
 
   const buildSnapshot = (): NimiAppSessionSnapshot => ({
+    webView: null,
+    pendingRevocation: false,
     identity: currentIdentityStatus === 'signed-in'
       ? {
           status: 'signed-in',
@@ -497,8 +499,8 @@ export function createFakeNimiShell(initialSlots: NimiShellSlotState[] = []): Fa
           },
     busy: 'none',
     issue: currentIssue,
-    pendingRevocation,
-    webView: currentWebView,
+    revoked,
+    view: currentWebView,
   })
 
   const element = {
@@ -525,17 +527,17 @@ export function createFakeNimiShell(initialSlots: NimiShellSlotState[] = []): Fa
       } else if (scope || opts?.runtimeReason === 'signed-out') {
         currentIssue = null
       }
-      if (opts?.pendingRevocation !== undefined) {
-        pendingRevocation = opts.pendingRevocation
+      if (opts?.revoked !== undefined) {
+        revoked = opts.revoked
       } else if (scope || opts?.runtimeReason === 'signed-out') {
-        pendingRevocation = false
+        revoked = false
       }
       if (scope) {
         currentIdentityStatus = 'signed-in'
         currentIdentityViewKey = opts?.identityViewKey ?? currentIdentityViewKey ?? 'identity-1'
         displayName = opts?.displayName ?? displayName ?? 'Test Author'
         if (opts?.webViewKey === null) {
-          // Desktop host: `webView` is strictly `null` while connected.
+          // Desktop host: `view` is strictly `null` while connected.
           currentWebView = null
         } else {
           const nextWebViewKey = opts?.webViewKey ?? scope.viewKey
@@ -579,12 +581,12 @@ export function createFakeNimiShell(initialSlots: NimiShellSlotState[] = []): Fa
       target.dispatchEvent(new CustomEvent('nimi:disconnected', { detail }))
     },
     emitScopeChange(detail) {
-      const retained = detail.retained ?? Boolean(detail.scope === null && currentWebView && !pendingRevocation)
+      const retained = detail.retained ?? Boolean(detail.scope === null && currentWebView && !revoked)
       const reason: NimiScopeChangeReason =
         detail.reason
         ?? (detail.scope
           ? 'connected'
-          : pendingRevocation
+          : revoked
             ? 'revoked'
             : runtimeReason === 'signed-out'
               ? 'signed-out'
@@ -608,7 +610,7 @@ export function createFakeNimiShell(initialSlots: NimiShellSlotState[] = []): Fa
     emitRevoked(reasonCode = 'RUNTIME_CLIENT_SOURCE_PAUSED', opts) {
       currentScope = null
       currentWebView = null
-      pendingRevocation = opts?.pendingRevocation ?? true
+      revoked = opts?.revoked ?? true
       currentIssue = {
         area: 'runtime',
         message: `Revoked (${reasonCode})`,

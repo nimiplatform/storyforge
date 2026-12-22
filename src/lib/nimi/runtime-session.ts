@@ -141,19 +141,6 @@ export const useNimiSessionStore = create<NimiSessionState>(() => ({ ...INITIAL_
 const DEBOUNCED_SYNC_DELAY_MS = 1200
 const NIMI_ACCOUNT_DB_PATTERN = /^storyforge-nimi-[0-9a-f]{16}$/u
 
-/**
- * Exact 6 revocation / pause reason codes defined by `@nimiplatform/app-shell@0.27.0`
- * (`REVOCATION_REASON_CODES` in `elements/nimi-shell.ts`).
- */
-export const NIMI_REVOCATION_REASON_CODES = new Set([
-  'RUNTIME_CLIENT_SOURCE_PAUSED',
-  'RUNTIME_CLIENT_NOT_ADMITTED',
-  'SOURCE_NOT_ALLOWED',
-  'RUNTIME_CLIENT_CONTEXT_INVALID',
-  'PRIMARY_RUNTIME_BINDING_CHANGED',
-  'RUNTIME_CLIENT_SOURCE_CHANGED',
-] as const)
-
 let attachedShell: NimiShellElement | null = null
 let activeScope: NimiAppScope | null = null
 let activeAccountDbName: string | null = null
@@ -213,13 +200,13 @@ async function cleanupForeignAccountDatabases(keepDbName: string | null): Promis
 }
 
 /**
- * Unified `@nimiplatform/app-shell@0.27.0` view key resolution:
- * - Always resolves `eventViewKey ?? snapshot?.webView?.viewKey ?? scope?.viewKey ?? null`.
- * - On Hosted Web, `webView.viewKey` (`web-*-*`) remains stable across transient disconnects
+ * Unified `@nimiplatform/app-shell@0.28.0` view key resolution:
+ * - Always resolves `eventViewKey ?? snapshot?.view?.viewKey ?? scope?.viewKey ?? null`.
+ * - On Hosted Web, `view.viewKey` (`web-*-*`) remains stable across transient disconnects
  *   and reconnects even as `scope.viewKey` rotates (`connection-1 -> connection-2`).
- * - On Desktop (`webView === null`), falls back consistently to `scope.viewKey` (`connection-*`)
+ * - On Desktop, falls back consistently to `scope.viewKey` (`connection-*`)
  *   across both `nimi:scope-change` and same-tick `nimi:state-change`.
- * - NEVER compares `scope.viewKey` against `webView.viewKey` or `identity.viewKey` (`identity-*`).
+ * - NEVER compares `scope.viewKey` against `view.viewKey` or `identity.viewKey` (`identity-*`).
  */
 export function resolveStableViewKey(
   eventViewKey: string | null | undefined,
@@ -227,16 +214,11 @@ export function resolveStableViewKey(
   scope: NimiAppScope | null | undefined,
 ): string | null {
   const effectiveScope = scope ?? (snapshot?.runtime.status === 'connected' ? snapshot.runtime.scope : null)
-  return eventViewKey ?? snapshot?.webView?.viewKey ?? effectiveScope?.viewKey ?? null
-}
-
-export function isRevocationReasonCode(reasonCode: string | null | undefined): boolean {
-  return typeof reasonCode === 'string' && NIMI_REVOCATION_REASON_CODES.has(reasonCode as never)
+  return eventViewKey ?? snapshot?.view?.viewKey ?? effectiveScope?.viewKey ?? null
 }
 
 function isRevokedSnapshot(snapshot: NimiAppSessionSnapshot | null | undefined): boolean {
-  if (!snapshot) return false
-  return Boolean(snapshot.pendingRevocation) || isRevocationReasonCode(snapshot.issue?.reasonCode)
+  return snapshot?.revoked === true
 }
 
 function isExplicitSignedOutSnapshot(snapshot: NimiAppSessionSnapshot | null | undefined): boolean {
@@ -378,7 +360,7 @@ async function activateAccountScope(
   const displayName = readAccountDisplayName(attachedShell, snapshot)
 
   // Case 1: Reconnecting to the SAME retained account after a transient Web disconnect
-  // (e.g. `scope.viewKey` rotated `connection-1 -> connection-2` while `webView.viewKey` stayed `web-1-1`).
+  // (e.g. `scope.viewKey` rotated `connection-1 -> connection-2` while `view.viewKey` stayed `web-1-1`).
   if (activeViewKey === nextViewKey && activeAccountDbName === nextDbName) {
     syncActiveScope(scope)
     retainedDisconnectViewKey = null
@@ -843,7 +825,7 @@ export function attachToNimiShell(shell: NimiShellElement): () => void {
     const nextSlots = readSlotSnapshotFromShell(shell)
     setCachedNimiSlotStates(nextSlots)
 
-    // Check revocation FIRST (`pendingRevocation` + all 6 `@nimiplatform/app-shell@0.27.0` reason codes).
+    // A revoked session takes precedence over connection and sign-out events.
     if (snapshotRevoked) {
       revocationLatched = true
       retainedDisconnectViewKey = null
@@ -860,7 +842,7 @@ export function attachToNimiShell(shell: NimiShellElement): () => void {
       return
     }
 
-    if (detail.retained && !detail.manual && !snapshotSignedOut && !snapshotPassiveSignedOut && (!snapshot || Boolean(snapshot.webView))) {
+    if (detail.retained && !detail.manual && !snapshotSignedOut && !snapshotPassiveSignedOut && (!snapshot || Boolean(snapshot.view))) {
       // Transient Web disconnect (`web-app-connection-view`): retain active working DB
       // and preserve uncommitted drafts instead of purging or switching back to guest!
       retainedDisconnectViewKey = activeViewKey ?? resolveStableViewKey(null, snapshot, null)
@@ -924,8 +906,8 @@ export function attachToNimiShell(shell: NimiShellElement): () => void {
     const nextSlots = readSlotSnapshotFromShell(shell)
     setCachedNimiSlotStates(nextSlots)
 
-    // 1. Check revocation FIRST (`reason === 'revoked'`, `snapshot.pendingRevocation`, or any
-    //    of the 6 `@nimiplatform/app-shell@0.27.0` revocation reason codes) BEFORE `signed-out`.
+    // 1. Check revocation FIRST (`reason === 'revoked'`, `snapshot.revoked`, or any
+    //    of the 6 `@nimiplatform/app-shell@0.28.0` revocation reason codes) BEFORE `signed-out`.
     if (reason === 'revoked' || isRevokedSnapshot(snapshot)) {
       revocationLatched = true
       retainedDisconnectViewKey = null
@@ -1008,12 +990,12 @@ export function attachToNimiShell(shell: NimiShellElement): () => void {
 
     // 4. Transient Web disconnect (`retained: true`, `reason: 'transient-disconnect'`):
     //    preserve active account working DB and uncommitted drafts until reconnect.
-    //    Desktop (`webView === null`) is NEVER treated as retained disconnect.
+    //    Desktop (`scope-backed view`) is NEVER treated as retained disconnect.
     const snapshotAllowsRetained = !snapshot || (
       !isRevokedSnapshot(snapshot)
       && !isExplicitSignedOutSnapshot(snapshot)
       && !isPassiveSignedOutSnapshot(snapshot)
-      && Boolean(snapshot.webView)
+      && Boolean(snapshot.view)
     )
     const retainedViewKey = retainedDisconnectViewKey ?? resolveStableViewKey(null, snapshot, null)
     const isRetainedDisconnect = Boolean(
@@ -1023,7 +1005,7 @@ export function attachToNimiShell(shell: NimiShellElement): () => void {
       && (
         explicitRetained === true
         || reason === 'transient-disconnect'
-        || (retainedViewKey === activeViewKey && (retainedDisconnectViewKey === activeViewKey || Boolean(snapshot?.webView)))
+        || (retainedViewKey === activeViewKey && (retainedDisconnectViewKey === activeViewKey || Boolean(snapshot?.view)))
       ),
     )
 
@@ -1080,7 +1062,7 @@ export function attachToNimiShell(shell: NimiShellElement): () => void {
     const nextSlots = readSlotSnapshotFromShell(shell)
     setCachedNimiSlotStates(nextSlots)
 
-    // 1. Check revocation FIRST (`pendingRevocation` + all 6 `@nimiplatform/app-shell@0.27.0`
+    // A revoked session takes precedence over connection and sign-out events.
     //    revocation reason codes) BEFORE explicit `signed-out`.
     if (isRevokedSnapshot(snapshot)) {
       revocationLatched = true
@@ -1153,8 +1135,8 @@ export function attachToNimiShell(shell: NimiShellElement): () => void {
       return
     }
 
-    // 4. Unified stable viewKey comparison (Desktop `webView === null` resolves `scope.viewKey`,
-    //    Web resolves `webView.viewKey`, NEVER compared against `identity.viewKey`).
+    // 4. Unified stable viewKey comparison (Desktop `scope-backed view` resolves `scope.viewKey`,
+    //    Web resolves `view.viewKey`, NEVER compared against `identity.viewKey`).
     const connectedScope = snapshot?.runtime.status === 'connected' ? snapshot.runtime.scope : null
     const snapshotViewKey = resolveStableViewKey(undefined, snapshot, connectedScope)
     if (
@@ -1178,7 +1160,7 @@ export function attachToNimiShell(shell: NimiShellElement): () => void {
     const displayName = readAccountDisplayName(shell, snapshot)
     useNimiSessionStore.setState(prev => ({
       revocationLatched,
-      accountDisplayName: connectedScope || snapshot?.webView ? (displayName ?? prev.accountDisplayName) : null,
+      accountDisplayName: connectedScope || snapshot?.view ? (displayName ?? prev.accountDisplayName) : null,
       slots: nextSlots,
     }))
   }
@@ -1202,12 +1184,12 @@ export function attachToNimiShell(shell: NimiShellElement): () => void {
   } else if (shell.scope) {
     const initialViewKey = resolveStableViewKey(undefined, initialSnapshot, shell.scope)
     void enqueueLifecycleTask(() => activateAccountScope(shell.scope!, initialViewKey))
-  } else if (isExplicitSignedOutSnapshot(initialSnapshot) && !initialSnapshot?.webView) {
+  } else if (isExplicitSignedOutSnapshot(initialSnapshot) && !initialSnapshot?.view) {
     revocationLatched = false
     void enqueueLifecycleTask(() =>
       purgeAccountAndReturnToGuest('Signed out at startup', { keepRevocationLatch: false }),
     )
-  } else if (isPassiveSignedOutSnapshot(initialSnapshot) && !initialSnapshot?.webView) {
+  } else if (isPassiveSignedOutSnapshot(initialSnapshot) && !initialSnapshot?.view) {
     void enqueueLifecycleTask(() =>
       purgeAccountAndReturnToGuest('Signed out at startup', { keepRevocationLatch: revocationLatched }),
     )
