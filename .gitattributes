@@ -25,3 +25,4 @@ src/lib/ttrpg/open-voice-product-profile.ts text eol=lf
 # Verification evidence must keep the exact emitted bytes, including coverage
 # table padding and trailing blank lines. Source files retain normal checks.
 tests/acceptance/narrative-world/raw/** -text whitespace=-blank-at-eol,-blank-at-eof
+LICENSE -text
