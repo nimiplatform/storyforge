@@ -551,7 +551,7 @@ describe('Nimi AI paths: 3 text paths, explicit terminal states, and embedding s
     const shell = createFakeNimiShell([
       {
         slotId: 'embedding', capabilityContract: 'text.embed', label: 'Embedding',
-        modelName: '', source: 'unset', posture: 'not-configured',
+        modelName: '', source: 'unset', posture: 'not-configured', ready: false,
       },
     ])
     attachToNimiShell(shell.element)
@@ -589,7 +589,7 @@ describe('Nimi AI paths: 3 text paths, explicit terminal states, and embedding s
     // Mark embedding slot `local-configured`
     shell.setSlotState({
       slotId: 'embedding', capabilityContract: 'text.embed', label: 'Embedding',
-      modelName: 'bge-local', source: 'local', posture: 'local-configured',
+      modelName: 'bge-local', source: 'local', posture: 'local-configured', ready: true,
     })
     expect(isEmbeddingReady(EMPTY_EMBEDDING_CONFIG)).toBe(true)
 
@@ -638,7 +638,7 @@ describe('Nimi AI paths: 3 text paths, explicit terminal states, and embedding s
     activeSpaceId = 'space-beta-v2'
     shell.setSlotState({
       slotId: 'embedding', capabilityContract: 'text.embed', label: 'Embedding',
-      modelName: 'bge-local-v2', source: 'local', posture: 'local-configured',
+      modelName: 'bge-local-v2', source: 'local', posture: 'local-configured', ready: true,
     })
 
     const queryB = await embedQueryWithModel('毫无关键词重叠的查询', EMPTY_EMBEDDING_CONFIG, scope.projectId)

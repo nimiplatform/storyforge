@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto'
 import type {
   NimiAppScope,
+  NimiAppSessionIssue,
   NimiAppSessionSnapshot,
+  NimiScopeChangeReason,
   NimiShellElement,
   NimiShellSlotState,
 } from '@nimiplatform/app-shell'
@@ -142,6 +144,10 @@ export interface FakeRuntimeHandle {
     options?: NimiLocalAppScenarioExecuteOptions
   }>
   readonly aiConfigCalls: Array<{ slotId?: string }>
+  createNextConnectionScope: (viewKey: string) => {
+    readonly scope: NimiAppScope
+    readonly abortController: AbortController
+  }
   setAssetWriteHook: (hook: ((relativePath: string, input: { overwrite?: boolean; expectedSha256?: string }) => Error | null) | null) => void
   setStorageReadError: (hook: ((relativePath: string) => Error | null) | null) => void
   totalJsonStorageBytes: () => number
@@ -395,6 +401,16 @@ export function createFakeNimiRuntime(options: FakeRuntimeOptions = {}): FakeRun
     },
   } as unknown as NimiAppScope
 
+  const createNextConnectionScope = (viewKey: string) => {
+    const nextAbort = new AbortController()
+    const nextScope = {
+      ...scope,
+      viewKey,
+      signal: nextAbort.signal,
+    } as unknown as NimiAppScope
+    return { scope: nextScope, abortController: nextAbort }
+  }
+
   return {
     scope,
     abortController,
@@ -403,6 +419,7 @@ export function createFakeNimiRuntime(options: FakeRuntimeOptions = {}): FakeRun
     streamTurnCalls,
     scenarioExecuteCalls,
     aiConfigCalls,
+    createNextConnectionScope,
     setAssetWriteHook(hook) {
       assetWriteHook = hook
     },
@@ -414,14 +431,37 @@ export function createFakeNimiRuntime(options: FakeRuntimeOptions = {}): FakeRun
   }
 }
 
+export interface FakeNimiShellSetScopeOptions {
+  readonly retainWebView?: boolean
+  readonly displayName?: string | null
+  readonly pendingRevocation?: boolean
+  readonly runtimeStatus?: 'disconnected' | 'unavailable' | 'recovering'
+  readonly runtimeReason?: 'manual-disconnect' | 'signed-out'
+  readonly identityStatus?: 'signed-out' | 'unavailable' | 'checking'
+  readonly identityViewKey?: string | null
+  readonly webViewKey?: string | null
+  readonly keepSignedIn?: boolean
+  readonly issue?: NimiAppSessionIssue | null
+  readonly clearSlots?: boolean
+}
+
 export interface FakeNimiShellHandle {
   readonly element: NimiShellElement
   readonly openCenterCalls: unknown[]
-  setScope: (scope: NimiAppScope | null, opts?: { retainWebView?: boolean; displayName?: string | null; pendingRevocation?: boolean }) => void
+  setScope: (
+    scope: NimiAppScope | null,
+    opts?: FakeNimiShellSetScopeOptions,
+  ) => void
   setSlotState: (slot: NimiShellSlotState) => void
   emitDisconnected: (detail: { manual: boolean; retained: boolean }) => void
-  emitScopeChange: (detail: { scope: NimiAppScope | null; viewKey: string | null }) => void
-  emitRevoked: (reasonCode?: string) => void
+  emitScopeChange: (detail: {
+    scope: NimiAppScope | null
+    viewKey: string | null
+    retained?: boolean
+    reason?: NimiScopeChangeReason
+  }) => void
+  emitStateChange: (snapshotOverride?: NimiAppSessionSnapshot) => void
+  emitRevoked: (reasonCode?: string, opts?: { keepSignedIn?: boolean; pendingRevocation?: boolean }) => void
 }
 
 export function createFakeNimiShell(initialSlots: NimiShellSlotState[] = []): FakeNimiShellHandle {
@@ -430,23 +470,33 @@ export function createFakeNimiShell(initialSlots: NimiShellSlotState[] = []): Fa
   const openCenterCalls: unknown[] = []
   let currentScope: NimiAppScope | null = null
   let currentWebView: { viewKey: string; scope: NimiAppScope | null } | null = null
+  let currentIdentityViewKey: string | null = null
+  let currentIdentityStatus: 'signed-in' | 'signed-out' | 'unavailable' | 'checking' = 'signed-out'
   let displayName: string | null = null
   let pendingRevocation = false
+  let currentIssue: NimiAppSessionIssue | null = null
+  let runtimeStatus: 'disconnected' | 'unavailable' | 'recovering' = 'disconnected'
+  let runtimeReason: 'manual-disconnect' | 'signed-out' | undefined
 
   const buildSnapshot = (): NimiAppSessionSnapshot => ({
-    identity: currentWebView
+    identity: currentIdentityStatus === 'signed-in'
       ? {
           status: 'signed-in',
           user: displayName ? { displayName } : null,
-          viewKey: currentWebView.viewKey,
+          viewKey: currentIdentityViewKey ?? 'identity-1',
           signal: new AbortController().signal,
         }
-      : { status: 'signed-out' },
+      : { status: currentIdentityStatus },
     runtime: currentScope
       ? { status: 'connected', scope: currentScope }
-      : { status: 'disconnected' },
+      : runtimeStatus === 'recovering'
+        ? { status: 'recovering' }
+        : {
+            status: runtimeStatus,
+            ...(runtimeReason ? { reason: runtimeReason } : {}),
+          },
     busy: 'none',
-    issue: null,
+    issue: currentIssue,
     pendingRevocation,
     webView: currentWebView,
   })
@@ -468,19 +518,57 @@ export function createFakeNimiShell(initialSlots: NimiShellSlotState[] = []): Fa
     openCenterCalls,
     setScope(scope, opts) {
       currentScope = scope
+      runtimeStatus = opts?.runtimeStatus ?? 'disconnected'
+      runtimeReason = scope ? undefined : opts?.runtimeReason
+      if (opts?.issue !== undefined) {
+        currentIssue = opts.issue
+      } else if (scope || opts?.runtimeReason === 'signed-out') {
+        currentIssue = null
+      }
       if (opts?.pendingRevocation !== undefined) {
         pendingRevocation = opts.pendingRevocation
-      } else if (scope) {
+      } else if (scope || opts?.runtimeReason === 'signed-out') {
         pendingRevocation = false
       }
       if (scope) {
+        currentIdentityStatus = 'signed-in'
+        currentIdentityViewKey = opts?.identityViewKey ?? currentIdentityViewKey ?? 'identity-1'
         displayName = opts?.displayName ?? displayName ?? 'Test Author'
-        currentWebView = { viewKey: scope.viewKey, scope }
+        if (opts?.webViewKey === null) {
+          // Desktop host: `webView` is strictly `null` while connected.
+          currentWebView = null
+        } else {
+          const nextWebViewKey = opts?.webViewKey ?? scope.viewKey
+          currentWebView = { viewKey: nextWebViewKey, scope }
+        }
       } else if (opts?.retainWebView && currentWebView) {
-        currentWebView = { viewKey: currentWebView.viewKey, scope: null }
+        currentIdentityStatus = 'signed-in'
+        if (opts?.identityViewKey !== undefined) {
+          currentIdentityViewKey = opts.identityViewKey
+        }
+        currentWebView = { viewKey: opts?.webViewKey ?? currentWebView.viewKey, scope: null }
+        // Mirror `@nimiplatform/app-shell` 0.27+: retain slot config display, clear `ready`.
+        for (const [id, slot] of slots) {
+          if (slot.ready) slots.set(id, Object.freeze({ ...slot, ready: false }))
+        }
       } else {
         currentWebView = null
-        displayName = null
+        if (opts?.keepSignedIn) {
+          currentIdentityStatus = 'signed-in'
+          if (opts.identityViewKey !== undefined) {
+            currentIdentityViewKey = opts.identityViewKey
+          }
+          if (opts.displayName !== undefined) {
+            displayName = opts.displayName
+          }
+        } else {
+          currentIdentityStatus = opts?.identityStatus ?? 'signed-out'
+          currentIdentityViewKey = null
+          displayName = null
+        }
+        if (opts?.clearSlots || opts?.runtimeReason === 'signed-out') {
+          slots.clear()
+        }
       }
     },
     setSlotState(slot) {
@@ -491,11 +579,49 @@ export function createFakeNimiShell(initialSlots: NimiShellSlotState[] = []): Fa
       target.dispatchEvent(new CustomEvent('nimi:disconnected', { detail }))
     },
     emitScopeChange(detail) {
-      target.dispatchEvent(new CustomEvent('nimi:scope-change', { detail }))
+      const retained = detail.retained ?? Boolean(detail.scope === null && currentWebView && !pendingRevocation)
+      const reason: NimiScopeChangeReason =
+        detail.reason
+        ?? (detail.scope
+          ? 'connected'
+          : pendingRevocation
+            ? 'revoked'
+            : runtimeReason === 'signed-out'
+              ? 'signed-out'
+              : runtimeReason === 'manual-disconnect'
+                ? 'manual-disconnect'
+                : retained
+                  ? 'transient-disconnect'
+                  : 'session-changed')
+      target.dispatchEvent(new CustomEvent('nimi:scope-change', {
+        detail: {
+          scope: detail.scope,
+          viewKey: detail.viewKey,
+          retained,
+          reason,
+        },
+      }))
     },
-    emitRevoked(reasonCode = 'TOKEN_REVOKED') {
+    emitStateChange(snapshotOverride) {
+      target.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot: snapshotOverride ?? buildSnapshot() } }))
+    },
+    emitRevoked(reasonCode = 'RUNTIME_CLIENT_SOURCE_PAUSED', opts) {
       currentScope = null
       currentWebView = null
+      pendingRevocation = opts?.pendingRevocation ?? true
+      currentIssue = {
+        area: 'runtime',
+        message: `Revoked (${reasonCode})`,
+        reasonCode,
+      }
+      runtimeStatus = 'unavailable'
+      runtimeReason = undefined
+      if (!opts?.keepSignedIn) {
+        currentIdentityStatus = 'signed-out'
+        currentIdentityViewKey = null
+        displayName = null
+      }
+      slots.clear()
       target.dispatchEvent(new CustomEvent('nimi:revoked', { detail: { reasonCode } }))
     },
   }
