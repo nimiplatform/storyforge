@@ -12,10 +12,10 @@ access_mode: guest-preview
 locales:
   en:
     display_name: StoryForge Novel
-    summary: Local-first long-form & short-form novel studio with TipTap rich editing, spoiler-safe information boundaries, impact analysis, and Nimi-mediated AI & storage.
+    summary: Write a novel chapter by chapter. Create character profiles, link them to names in the manuscript and export a project backup that keeps those references intact.
   zh:
     display_name: StoryForge 故事熔炉（小说工作台）
-    summary: 专注长短篇小说创作的本地优先工作台，支持 TipTap 富文本与实体引用、信息边界防剧透检查、改稿影响分析以及 Nimi 托管模型与书库。
+    summary: 按章节写小说，给角色建档，在正文里插入关联姓名。导出项目备份再重新导入后，仍可沿用人物引用。
 app_access:
   - runtime.consume
 ai_slots:
@@ -64,6 +64,73 @@ metadata:
   icon: public/icon-512.png
   homepage_url: https://github.com/yuanbw2025/storyforge
   support_url: https://github.com/yuanbw2025/storyforge/issues
+  storefront:
+    schema_version: 2
+    default_locale: en
+    primary_genre: creative-studio
+    tag_ids:
+      - creativity
+      - text
+      - editing
+      - local-first
+    brand:
+      accent_color: "#D77C54"
+      surface_tone: dark
+    locales:
+      en:
+        tagline: Keep the cast connected to the manuscript.
+        highlights:
+          - id: prose
+            title: Link a name in the chapter
+            description: Type @ and a name in the chapter editor to insert a reference. A JSON project backup carries the character and its references together.
+            showcase_id: prose
+      zh:
+        tagline: 让正文里的名字连回角色档案。
+        highlights:
+          - id: prose
+            title: 在正文中引用角色
+            description: 在章节编辑器里输入 @ 和姓名，选择匹配的角色。导出 JSON 项目备份时，角色档案和正文引用会一起保留。
+            showcase_id: prose
+    media:
+      capsule_wide:
+        default: storefront/capsule.png
+        alt:
+          en: StoryForge Novel lettering beside a copper pen nib above an open book.
+          zh: StoryForge Novel 字标旁，铜色钢笔尖悬在翻开的书上方。
+      hero_banner:
+        default: storefront/capsule.png
+        alt:
+          en: StoryForge Novel lettering beside a copper pen nib above an open book.
+          zh: StoryForge Novel 字标旁，铜色钢笔尖悬在翻开的书上方。
+      showcase:
+        - id: character
+          kind: poster
+          target_carrier: hosted-web
+          is_fictional_sample: true
+          default: storefront/character.png
+          title:
+            en: Introduce a character
+            zh: 创建角色档案
+          caption:
+            en: In a copy of the sample novel, Bluebell joins the main cast with a role and alignment.
+            zh: 在示例小说副本中，新角色 Bluebell 被设为主要角色，并选定了阵营。
+          alt:
+            en: The character editor shows Bluebell with Main and Neutral good selected.
+            zh: 角色编辑页显示 Bluebell 的主要角色身份和中立善良阵营。
+        - id: prose
+          kind: poster
+          target_carrier: hosted-web
+          is_fictional_sample: true
+          default: storefront/prose.png
+          title:
+            en: Link a name in the chapter
+            zh: 在正文中引用角色
+          caption:
+            en: Select Bluebell from the suggestions, then finish the sentence about finding a brass key.
+            zh: 从候选项中选择 Bluebell，接着写下在潮池里找到黄铜钥匙的情节。
+          alt:
+            en: Prose editor with a linked Bluebell mention in the last line of the sample chapter.
+            zh: 示例章节编辑器末行出现已关联的角色名 Bluebell。
 build:
   output_dir: dist/renderer
   build_command: pnpm run build:nimi
