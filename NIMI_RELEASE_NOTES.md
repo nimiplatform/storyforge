@@ -1,3 +1,3 @@
-# StoryForge Novel 4.0.12 for Nimi
+# StoryForge Novel 4.0.13 for Nimi
 
-The writing workspace tracks the current Nimi session when the editor opens or reconnects. Signing out ends access through the old session.
+Fixed a startup issue that could prevent chapters from opening in older browsers.

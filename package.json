@@ -1,7 +1,7 @@
 {
   "name": "storyforge",
   "private": true,
-  "version": "4.0.12",
+  "version": "4.0.13",
   "license": "MIT",
   "packageManager": "pnpm@10.34.9",
   "type": "module",
@@ -25,7 +25,7 @@
     "build:nimi:web": "vite build --outDir dist-web",
     "build:web:release": "node --max-old-space-size=6500 ./node_modules/typescript/bin/tsc --noEmit && vite build --mode web-release",
     "build:release": "node --max-old-space-size=6500 ./node_modules/typescript/bin/tsc --noEmit && vite build --mode web-release",
-    "test:nimi": "vitest run tests/nimi",
+    "test:nimi": "pnpm run build:nimi && pnpm run build:nimi:web --mode web-release && vitest run tests/nimi",
     "sync": "nimi-app sync",
     "pack": "nimi-app pack",
     "avg:local-foreground": "bash scripts/avg-local-foreground/start.sh",

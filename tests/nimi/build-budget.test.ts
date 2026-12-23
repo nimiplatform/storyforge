@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
+import { createContext, runInContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { hostedWebViteConfig } from '@nimiplatform/app-tools/web/release'
 
@@ -63,6 +64,18 @@ function assertCleanNovelBuildOutput(distDir: string, maxBytes: number, maxEntri
   expect(indexHtml).toContain('<nimi-shell></nimi-shell>')
   expect(indexHtml).not.toContain('serviceWorker.getRegistrations')
 
+  // Hosted Web allows scripts only from the same origin. Keep them in the release's own cache.
+  const page = new DOMParser().parseFromString(indexHtml, 'text/html')
+  const scripts = Array.from(page.querySelectorAll('script'))
+  const { version } = JSON.parse(readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'))
+  const prefix = relPaths.includes('nimi-web-bundle.json') ? `/_releases/${version}/assets/` : './assets/'
+  expect(scripts.length).toBeGreaterThan(0)
+  for (const script of scripts) {
+    const src = script.getAttribute('src') ?? ''
+    expect(src.startsWith(prefix)).toBe(true)
+    expect(relPaths).toContain(src.replace(/^\.?\//u, ''))
+  }
+
   // 5. Zero @nimiplatform/app-shell/runtime or customElements.define('nimi-shell') bundle leaks
   for (const file of files) {
     if (!/\.(?:js|mjs|cjs)$/iu.test(file.relPath)) continue
@@ -74,6 +87,22 @@ function assertCleanNovelBuildOutput(distDir: string, maxBytes: number, maxEntri
 }
 
 describe('Nimi novel-only build budget, asset isolation, and Hosted Web release config', () => {
+  it('supplies missing chapter editor array methods without replacing native methods', () => {
+    const code = readFileSync(path.join(REPO_ROOT, 'src/array-methods.js'), 'utf8')
+    const context = createContext({}, { codeGeneration: { strings: false, wasm: false } })
+    const methods = '[Array.prototype.findLast, Array.prototype.findLastIndex, Array.prototype.at]'
+    const native = runInContext(methods, context)
+    runInContext(code, context)
+    expect(runInContext(methods, context)).toEqual(native)
+    runInContext('delete Array.prototype.findLast; delete Array.prototype.findLastIndex; delete Array.prototype.at', context)
+    runInContext(code, context)
+    expect(runInContext(`
+      const transactions = ['focus', 'blur', 'edit']
+      const selection = action => action !== 'edit';
+      [transactions.findLast(selection), transactions.findLastIndex(selection), transactions.at(-1)]
+    `, context)).toEqual(['blur', 1, 'edit'])
+  })
+
   it('validates hostedWebViteConfig against nimi.app.yaml (guest-preview + 4 declared ai_slots)', () => {
     const manifestSource = readFileSync(path.join(REPO_ROOT, 'nimi.app.yaml'), 'utf8')
     const cfg = hostedWebViteConfig(manifestSource, {}, undefined, {
