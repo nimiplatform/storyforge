@@ -63,7 +63,7 @@ metadata:
   release_notes: NIMI_RELEASE_NOTES.md
   icon: public/icon-512.png
   homepage_url: https://github.com/yuanbw2025/storyforge
-  support_url: https://github.com/yuanbw2025/storyforge/issues
+  support_url: https://github.com/nimiplatform/nimi/issues
   storefront:
     schema_version: 2
     default_locale: en

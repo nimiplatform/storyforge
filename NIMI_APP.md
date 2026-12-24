@@ -16,4 +16,4 @@ PC library actions and optional writing assistance require sign-in and a connect
 
 ## Help
 
-[Report an issue](https://github.com/yuanbw2025/storyforge/issues) · [Upstream project](https://github.com/yuanbw2025/storyforge)
+[Report an issue](https://github.com/nimiplatform/nimi/issues) · [Upstream project](https://github.com/yuanbw2025/storyforge)

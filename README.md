@@ -1,3 +1,9 @@
+> **Nimi 独立适配版** · 原项目 [yuanbw2025/storyforge](https://github.com/yuanbw2025/storyforge)
+>
+> 本分支由 Nimi 维护，并非原项目官方发行，也不代表原项目方背书。[向 Nimi 反馈本版问题](https://github.com/nimiplatform/nimi/issues)。
+>
+> 欢迎原项目方接续维护。即使许可允许继续使用，我们也会按原项目方的意愿撤下适配版。[开源适配原则](https://github.com/nimiplatform/nimi/blob/main/OPEN_SOURCE_ADAPTATIONS.zh-CN.md) · [ecosystem@nimi.ai](mailto:ecosystem@nimi.ai)
+
 <p align="center">
   <img src="./public/brand/storyforge-icon.png" alt="StoryForge 标志" width="80" />
 </p>
@@ -53,7 +59,7 @@
 
 > 我想通过 **官方 Release 下载 StoryForge 的打包程序**，准备在「填写 Windows、macOS、Linux 或 Android」上使用，下载位置是「填写文件夹路径」。官方发行页是 https://github.com/yuanbw2025/storyforge/releases/latest 。请核对最新正式稳定版，根据目标设备的系统和处理器架构选择匹配的安装包或便携包，下载后核对官方提供的校验信息，并协助我完成安装或解压启动。如果是手机下载包，请告诉我怎样传到手机并安装。**已有 StoryForge 时，先指导我备份作品和配置，再按官方说明更新。**如果没有适配我设备的程序包，请说明可用选择。
 
-**使用指南、项目知识库，以及 Bug、功能建议和文档问题反馈入口：**
+**Nimi 适配版**请[向 Nimi 反馈](https://github.com/nimiplatform/nimi/issues)。以下指南、社区和反馈流程面向原版 StoryForge。
 
 [StoryForge 官方知识库](https://docs.storyforge-lab.com/)
 
@@ -789,7 +795,8 @@ StoryForge 使用你自己的模型服务，API 费用由相应服务商收取�
 | [开发者知乎主页](https://www.zhihu.com/people/dan-ran-xing-yuan-59) | 项目与开发内容 |
 | [悬象 · 开发者项目主页](https://yuanbw.vercel.app/) | StoryForge 与其他作品入口 |
 | **QQ 交流群：1082374587** | 交流使用经验、反馈问题与分享创作 |
-| [GitHub Issues](https://github.com/yuanbw2025/storyforge/issues) | 可复现的问题、需求与改进建议 |
+| [Nimi 适配版反馈](https://github.com/nimiplatform/nimi/issues) | 本分支的安装、使用和适配问题 |
+| [原版 GitHub Issues](https://github.com/yuanbw2025/storyforge/issues) | 可复现的问题、需求与改进建议 |
 
 反馈时请提供：使用版本、浏览器/系统、具体操作、预期结果与实际结果；模型问题可附服务商和模型名称。分享截图或日志前移除 API Key、私密原文和个人信息。也欢迎展示自己愿意公开的作品片段与使用过程。
 

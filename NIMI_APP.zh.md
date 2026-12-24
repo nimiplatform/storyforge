@@ -16,4 +16,4 @@
 
 ## 获取帮助
 
-[反馈问题](https://github.com/yuanbw2025/storyforge/issues) · [上游项目](https://github.com/yuanbw2025/storyforge)
+[反馈问题](https://github.com/nimiplatform/nimi/issues) · [上游项目](https://github.com/yuanbw2025/storyforge)
